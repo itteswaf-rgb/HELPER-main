@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0d392b">
+<title>HELPER · Community board</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script>
+<link rel="stylesheet" href="/quick-guidance.css"><script type="module" src="/quick-guidance.mjs"></script><link rel="stylesheet" href="/cobalt.css?v=street"><script type="module" src="/beacon.mjs?v=street"></script></head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="bar"><a href="#" class="brand" aria-label="Helper App home"><img src="/helper-mark.svg" width="36" height="36" alt=""> HELPER</a><nav aria-label="Primary"><a href="#board">Community board</a><a href="#reports">My reports</a><a href="/directory.html">Emergency directory</a><a href="/workspace.html">Workspace</a></nav><span class="region"><i></i>Bangladesh</span></div></header>
+<main id="main">
+<section class="hero"><div class="scene" aria-hidden="true"></div><div class="hero-copy"><span class="eyebrow light">Community safety</span><h1>Community board</h1><p>Find local emergency updates, report an incident, or get help when you need it.</p><button class="primary coral" id="report"><b aria-hidden="true">＋</b> Report an incident</button> <a class="workspace-entry" href="/workspace.html">Open workspace</a></div></section>
+<section aria-labelledby="category-heading"><div class="section-title"><h2 id="category-heading">Browse by category</h2></div><div id="categories" class="categories"></div></section>
+<div class="columns">
+<section id="board" aria-labelledby="feed-title"><div class="section-title"><h2 id="feed-title">Incident feed</h2><button id="refresh" class="text-button">Refresh</button></div>
+<div class="filters"><label class="search"><span data-icon="search"></span><input id="search" type="search" aria-label="Search reports by area, landmark or keyword" placeholder="Search area, landmark or keyword"></label><select id="status" aria-label="Filter by status"><option value="">All statuses</option><option value="active">Active</option><option value="resolved">Resolved</option></select></div>
+<div class="feed-meta"><div class="tabs" aria-label="Choose feed"><button id="community" aria-pressed="true">Community</button><button id="examples" aria-pressed="false">Examples</button></div><span id="count"></span></div><div id="feed" aria-live="polite"></div>
+</section>
+<aside id="contacts"><div class="call-panel"><span class="icon-box phone" data-icon="phone"></span><h2>Emergency help</h2><p>For police, fire or ambulance in Bangladesh, call the national emergency line.</p><a class="call" href="tel:999"><span data-icon="phone"></span> Call 999</a><small>24 hours a day · Toll-free call</small></div><p class="source">On a PC without calling support, dial <strong>999</strong> from a phone. <a href="https://telecom-police.portal.gov.bd/pages/static-pages/695e3b0cc4774958d7b72321" target="_blank" rel="noreferrer">Bangladesh Police</a></p></aside>
+</div>
+<footer><span class="wordmark">✚ &nbsp;Helper App</span><a href="#review">Review desk</a><span>Community reports for Bangladesh</span></footer>
+</main>
+<dialog id="modal"><div class="modal-head"><h2 id="modal-title"></h2><button id="close" aria-label="Close dialog">×</button></div><div id="modal-body"></div></dialog>
+<template id="report-form"><form><p class="note">A reviewer checks your report before it appears on the board. For immediate help in Bangladesh, call <a href="tel:999">999</a>.</p>
+<label>Category<select name="category" required></select></label>
+<label>Report title<input name="title" required minlength="4" maxlength="100" placeholder="e.g. Fallen tree blocking the eastbound lane"></label>
+<div class="pair"><label>Neighbourhood or town<input name="area" required minlength="2" maxlength="80" placeholder="e.g. Mirpur, Dhaka"></label><label>Public landmark<input name="landmark" required minlength="2" maxlength="120" placeholder="e.g. Bus stand entrance"></label></div>
+<div id="gps-block"><button type="button" class="minor" id="gps">Use my current location</button><span class="hint" id="gps-result" aria-live="polite"></span></div>
+<label>When did it happen? <input name="occurred" type="datetime-local" required></label>
+<label>What happened?<span class="hint" id="detail-hint"></span><textarea name="details" rows="3" required minlength="12" maxlength="1600"></textarea></label>
+<label id="ref-label" hidden>Police station and case reference <span class="hint">Private to the reviewer. They will check the notice before publication.</span><input name="reference" maxlength="120"></label>
+<label>Your contact details (optional)<span class="hint">Only the reviewer can see this.</span><input name="contact" maxlength="160"></label>
+<p class="form-error" role="alert"></p><button class="primary" type="submit">Submit for review</button></form></template>
+</body></html>

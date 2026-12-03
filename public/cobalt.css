@@ -1,0 +1,63 @@
+/* Shared forest green and terracotta palette */
+:root{--ink:#163a30;--green:#176347;--muted:#52685b;--bg:#edf3e9;--paper:#edf3e9;--surface:#fff;--line:#ccdacb;--accent:#ffae65;--orange:#ffae65;--pale:#dfefdf;--shadow:0 2px 0 #bbcdbd,0 12px 25px -16px #204d3566}
+:root[data-theme=dark]{--ink:#edf8f0;--green:#9ed6b1;--muted:#b0cbba;--bg:#11251e;--surface:#1c3429;--line:#3b5949;--pale:#264737;--shadow:0 3px 10px #08101e66}
+body{color:var(--ink);background:radial-gradient(ellipse at top right,#619e6b25,transparent 60%) no-repeat,var(--bg)}
+body>header{color:white;background:linear-gradient(110deg,#092b23,#14543e);border-bottom:1px solid #34634d;box-shadow:0 3px 16px #123e2833}
+body>header .brand,body>header .country,body>header a:not(.hotline){color:#f4f8ed}
+body>header nav a:hover,body>header nav a[aria-current]{background:#ffffff20;color:white}
+.region{background:#ffffff14;border-color:#ffffff40;color:white}.region i{background:#f06f62}
+.brand img{filter:drop-shadow(0 2px 1px #07271c55)}
+.hero{background:#0c3a2a;border-radius:24px;color:white;box-shadow:0 5px 0 #28543c,0 19px 30px -18px #1b4933aa}
+.hero .scene,.hero::before{inset:0;opacity:1;background:linear-gradient(90deg,#0d392b,#154833ed 39%,#37644738 70%,#75946822),url('/neighborhood.png') center 58%/cover no-repeat}
+.hero h1,.hero p{color:white;text-shadow:0 2px 5px #133d2baa}
+.hero h1{letter-spacing:-.04em}.hero .eyebrow{color:#c9eccd;letter-spacing:.16em}
+.hero-copy,.hero>h1,.hero>p,.hero>.row{position:relative;z-index:1}
+.hero a.workspace-entry{color:white}
+.primary,.call,.qg-host .qg-launch,.qg-host .qg-send{color:white;background:linear-gradient(145deg,#267651,#11553b);box-shadow:inset 0 1px #ffffff55,0 3px 0 #0c402b}
+.hero .coral,.hero .button:not(.alt),.sos{background:linear-gradient(135deg,#ffd29c,#ff9a51);color:#2b1c24;box-shadow:inset 0 1px #ffead0,0 3px 0 #ac5528}
+.hotline{background:#ffe0bb;color:#552607}
+.category,.empty,.record,.panel,form.card,.review-card{color:var(--ink);background:var(--surface);border-color:var(--line);box-shadow:var(--shadow)}
+.category{border-radius:16px}.category:hover,.category[aria-pressed=true]{background:#e8f3e6;border-color:#74a785}
+.icon-box{transform:rotate(-4deg);box-shadow:inset 0 1px #ffffffaa,0 2px 0 #24334b28}
+.call-panel{background:linear-gradient(135deg,#fff1de,#ffdbb9);border-color:#edc69e;color:#4f2b20;box-shadow:var(--shadow)}
+.tabs button[aria-pressed=true],.rail nav a[aria-current=page]{background:var(--pale);color:var(--green)}
+.qg-question{background:#e4efdf;color:#20432f}
+dialog[open],.qg-host dialog[open]{box-shadow:0 22px 72px #102e2160}
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
+ .category,.record,.qg-launch{transition:transform .18s ease,box-shadow .18s ease}
+ .category:hover,.record:hover{transform:perspective(650px) translateY(-4px) rotateX(3deg);box-shadow:0 4px #a8c5ac,0 15px 23px -13px #17462a70}
+ .category:hover .icon-box{transform:rotate(3deg)}.qg-launch:hover{transform:translateY(-2px)}
+}
+@media(min-width:761px){body:has(.call-panel) .qg-host{justify-content:flex-start}}
+
+/* The painted neighbourhood sits behind the animated street, with the controls in front. */
+.beacon{position:absolute;inset:0 0 0 46%;overflow:hidden;pointer-events:none;isolation:isolate;mask-image:linear-gradient(90deg,transparent,#000 10%)}
+.street-lane{position:absolute;bottom:-2px;left:0;right:0;height:16%;background:linear-gradient(178deg,transparent 0 12%,#c4bc90c7 13%,#aaa77ff5 60%,#899579);border-radius:100% 0 0 0}
+.cloud{position:absolute;background:#fffbdfbd;border-radius:80% 95% 52% 40%;width:94px;height:16px;filter:blur(1px);animation:sky-drift 40s linear infinite}
+.cloud::before,.cloud::after{content:"";position:absolute;background:inherit;border-radius:100% 95% 0 0;bottom:5px;left:16%;width:46%;height:145%}
+.cloud::after{left:47%;width:37%;height:90%}
+.cloud-near{top:18%;animation-delay:-21s}.cloud-far{top:9%;opacity:.68;scale:.73;animation-duration:58s;animation-delay:-10s}
+.breeze{position:absolute;inset:30% 0 22%;overflow:hidden}
+.breeze i{position:absolute;left:0;top:16%;width:12px;height:6px;border-radius:90% 0 90% 0;background:#d8ce81;animation:leaf-drift 9s ease-in-out infinite}
+.breeze i:nth-child(2){top:55%;background:#709b55;animation-duration:12s;animation-delay:-7s}
+.breeze i:nth-child(3){top:26%;width:9px;animation-delay:-4s}
+.rickshaw,.walker{position:absolute;left:0;bottom:3%;width:clamp(95px,13vw,162px);filter:drop-shadow(0 2px 1px #28483244);animation:ride 27s linear infinite;animation-delay:-14s}
+.walker{bottom:9%;width:clamp(21px,2.5vw,33px);animation-duration:53s;animation-delay:-13s}
+.walker-near{bottom:5%;width:clamp(25px,3vw,40px);animation-duration:45s;animation-direction:reverse;animation-delay:-7s}
+.hero svg.rickshaw{width:clamp(95px,13vw,162px);height:auto}
+.walker svg{display:block;width:100%;height:auto}.walker-near svg{transform:scaleX(-1)}
+.spokes{animation:spin-wheel 2.5s linear infinite}
+.stride,.pedal{transform-box:fill-box;transform-origin:50% 0;animation:leg-swing .66s ease-in-out infinite alternate}
+.stride.back,.stride.arm{animation-direction:alternate-reverse}.pedal{animation-duration:.46s}
+.step{animation:footfall .66s ease-in-out infinite alternate}
+.hero .beacon-control{position:absolute;inset:auto 7px 7px auto;z-index:2;display:grid;place-items:center;min-width:38px;min-height:38px;padding:0;border-radius:12px;border:1px solid #aac7ae99;background:#0d372bdc;color:white;font:700 16px/1 system-ui}
+.beacon-paused .beacon *{animation-play-state:paused}
+@keyframes ride{from{left:-32%}to{left:105%}}
+@keyframes sky-drift{from{left:-25%}to{left:108%}}
+@keyframes leaf-drift{0%{left:-5%;transform:translateY(0) rotate(-22deg);opacity:0}12%,83%{opacity:.9}50%{transform:translateY(14px) rotate(120deg)}100%{left:100%;transform:translateY(-4px) rotate(240deg);opacity:0}}
+@keyframes spin-wheel{to{transform:rotate(360deg)}}
+@keyframes leg-swing{from{transform:rotate(-17deg)}to{transform:rotate(18deg)}}
+@keyframes footfall{to{transform:translateY(1.4px)}}
+@media(max-width:760px){.beacon{left:42%}}
+@media(max-width:550px){.hero[data-beacon]{padding-bottom:79px}.hero .hero-copy{width:100%}.beacon{left:0;mask-image:none}.rickshaw{width:92px}.walker{width:20px}.walker-near{width:25px}.cloud{width:58px;opacity:.4}.cloud-near,.cloud-far{top:auto;bottom:22%}.breeze{inset:65% 0 12%}}
+@media(forced-colors:active){.beacon,.hero .beacon-control{display:none}}

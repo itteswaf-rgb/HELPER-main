@@ -1,0 +1,131 @@
+# HELPER verification report
+## Executed locally
+The Worker API integration suite runs directly against the Worker fetch handler, using real SQLite transactions, Web Crypto, production route handlers and disposable records. Email, SMS, CAPTCHA and object storage use explicit test adapters.
+
+| Workflow | Result and scope |
+|---|---|
+| Existing database upgrade | SQLite snapshot produced, legacy row preserved, repeated migrations successful and foreign-key checks clean. |
+| Registration and account activation | CAPTCHA rejection, duplicate phone/email, both contact codes, consumed/expired codes, pending identity, staff approval and active login exercised. |
+| Authentication | Five bad passwords lock the account for 15 minutes. Remember Me, signed sessions, email OTP, authenticator enrollment, password reset and revocation exercised. Physical Face ID/fingerprint hardware untested. |
+| Incident admission | Four simultaneous submissions attempt one account's rolling ten-minute window. Three records commit and the fourth receives 429. Submission succeeds after the window rolls. |
+| Private and moderated reports | Owner and agency access, legacy queue isolation, anonymous nearby projection, critical SOS in silent mode, false-input rejection, case history, staff verification, dispatch and resolution exercised. |
+| Evidence and messages | Image/video container fixtures, disallowed type, authorized download, unauthorized denial and two-party case conversation exercised. Real R2, malware scanning and full media decoding unverified. |
+| Location | Manual landmark fallback, GPS coordinate bounds, moving assigned-responder position and accuracy fields, geographic area isolation, trusted-contact sharing and revocation exercised. Real GPS error and battery usage unmeasured. |
+| Administration | Personnel import, duplicate rows, role restriction, suspended session, area announcement, trusted-contact and account-erasure flows exercised. |
+| AI assistance | Deterministic keyword and trained category selection, repeated-description flags and human decision path exercised. No industry accuracy benchmark claimed. |
+| Legacy board and directory | Public report, receipt, approval, private tip, review access and published directory contact tested. Private case receipt yields only case ID, status and last change. |
+| Local fan-out | 1,000 in-app notification records created in one geographic announcement inside the five-second test limit. This measures SQLite inbox creation, not external carrier delivery. |
+| Browser flows | Microsoft Edge at 390×900 and 1440×900. Tested public board/dialog, directory lookup, signup, both contact verifications, account approval, password and email-OTP login, dashboard, report to receipt, private messaging, notifications, settings and two staff screens. Viewport overflow and JavaScript page errors are test failures. |
+| Production bundle | Wrangler deploy --dry-run compiled the Worker and enumerated static assets and Durable Object binding. D1 and R2 must be bound in the destination account. |
+
+## Reproduce
+Run npm test and npm run test:browser. Browser fixtures use loopback and temporary data. Set HELPER_BROWSER to a Chromium-family executable when the default Windows Edge path differs. Set HELPER_SCREENSHOTS to a private output folder to capture views. No test contacts emergency services.
+
+## Outstanding verification
+A deployed Cloudflare Worker with production bindings, DO stream disconnect/reconnect and movement under load, real provider delivery callbacks, GPS hardware, passkey hardware, Bangla screen-reader review, native push enrollment, load across multiple regions, SLO monitoring and a disaster-recovery rehearsal remain outstanding. Local timings are not an estimate of remote response time. The requirements checklist identifies the remaining product differences.
+
+## Power outage recovery — 30 November 2026
+Resumed the existing Cloudflare project. Git metadata is absent in this extracted folder. The previously saved admin mobile sizing rules were intact. Two frontend modules, public/workspace.mjs and public/language.mjs, contained only zero bytes. Recovered the workspace entry point using the saved application modules and previously established routing, session, notification and location behavior. The language module now exposes supported locale identifiers. Full Bangla translation remains incomplete as documented in the SRS checklist.
+
+Essential verification completed after recovery.
+- Existing Worker integration suite passed all 9 tests, including registration, authentication, private access, messaging, dispatch, migration and legacy board workflows.
+- Existing local preview SQLite database passed PRAGMA integrity_check and foreign_key_check with zero violations. No remote D1 binding was available to inspect.
+- Focused browser CSV import submitted personnel and verified pending-account persistence at 390px and 1440px. Both layouts stayed within the viewport.
+- The original browser suite passed after entry-point recovery, including signup, OTP login, report submission, receipt display, private messaging and staff pages. Screenshots were disabled.
+- Wrangler deploy --dry-run succeeded. A temporary drive mapping avoided Windows ancestor-directory permission issues and was removed after the build.
+- The first focused browser attempt failed because of the zero-filled modules. Those startup failures were corrected. No outstanding failures occurred in the final executed checks.
+
+Deployment still requires DB and private EVIDENCE bindings, APP_SECRET, CAPTCHA, email/SMS credentials and authorized production administrator provisioning. Government matching and actual emergency-service dispatch require external authorization and integration. Production security, physical-device behavior and remote database integrity require deployment-specific validation. The checks above establish local workflow correctness.
+
+Files modified during recovery were public/workspace.mjs, public/language.mjs and tests/browser.mjs, together with these recovery notes. No packages were installed.
+
+## Update, 30 November 2026: operations and moderation
+Environment: Linux, Node.js 22, disposable data. Not run on Windows or Microsoft Edge.
+
+The project ZIP had no node_modules and package installation was unavailable. A temporary stand-in replaced @simplewebauthn/server so the suite could load, and an installed Playwright and Chromium replaced playwright-core and Edge. Neither stand-in is part of the project.
+
+| Run | Result |
+|---|---|
+| Before changes, platform suite | 8 of 9 passed. The passkey assertion could not run (stand-in). |
+| After changes, platform and operations suites | 18 of 19 passed. Same single passkey assertion not run. |
+| Browser suite and new-screen suite | Passed three consecutive runs at 390px and 1440px. Map tiles were blocked in the new-screen suite. |
+| Focused CSV import browser check | Passed. |
+| Upgrade rehearsal | Database created by the previous code: one report, tip and account preserved, snapshot written, integrity and foreign keys clean. |
+
+A first browser run found a Leaflet error when leaving a map during animation. Map fitting animation was disabled and later runs passed.
+
+Run npm.cmd test on Windows to include the passkey assertion.
+
+## Final verification of reconsideration and Dhaka date filters · 2 December 2026
+
+Windows, Node 22.13.1, Edge and Playwright Core. The Worker tests used in-memory SQLite or temporary directories. Each browser server used its own temporary data directory. The live account database, mailbox, evidence and keys were outside the verification run.
+
+| Run | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Platform Node tests | 9 | 0 | 0 |
+| Operations Node tests, including both new regressions | 13 | 0 | 0 |
+| Guidance Node tests | 3 | 0 | 0 |
+| **All Node tests** | **25** | **0** | **0** |
+| Workspace, operations and guidance browser suites | **3 suites** | **0** | **0** |
+| Optional workspace CSV-import invocation at 390 and 1440 px | **1 invocation** | **0** | **0** |
+| Independent reviewer, public withholding, personnel rejection and calendar/storage workflows | **4 workflows** | **0** | **0** |
+
+The complete Node command was `node --experimental-sqlite --test tests/platform.test.mjs tests/operations.test.mjs tests/guidance.test.mjs`. Each browser script ran separately with `node --experimental-sqlite`: `tests/browser.mjs`, `tests/browser-operations.mjs` and `tests/guidance-browser.mjs`. The CSV invocation reran `tests/browser.mjs` with `HELPER_TEST_IMPORT_ONLY=1` in a separate process. All final invocations exited successfully. The status transaction regression deliberately produces one 503 to verify rollback.
+
+### Reviewer reconsideration
+
+Before the fix, the regression expected Pending after a valid decision and read False / Needs Review. The reviewer form posts to the case verification handler. The human-review queue closes when a later review history event exists. The old SQL set the verified flag but preserved the held stage. The corrected batch returns a held case to Pending, records the decision and leaves a case already In Progress at that stage. Staff can see the verification outcome separately from response progress. Active review flags clear while the original analysis remains stored.
+
+The Node regression exercised both false and needs-review decisions, applicant/department restrictions, receipt state, decision order, attributed timestamps, active flags and reapproval of a simulated old inconsistent row. The operations browser suite completed the reviewer form and checked the case stage, verification label, status control and review queue. A second disposable browser/API fixture confirmed guest and citizen denials, both decision records and their reviewer identity. Separate fixtures confirmed that a withheld public submission stayed off the board while its receipt returned withdrawn, and that rejecting a pending authority application persisted both the rejection and the decision record.
+
+### Bangladesh calendar boundaries
+
+Before the fix, selecting 1 December also returned the 2 December midnight and 01:00 fixtures. The filter had parsed a date-only string as UTC midnight while the list formatted timestamps in Asia/Dhaka. The corrected range queries integer creation time using an inclusive lower bound and an exclusive upper bound. For 2 December 2026 the UTC interval is 1 December 18:00 inclusive through 2 December 18:00 exclusive. The previous numeric `until` API remains inclusive for existing callers.
+
+| Fixture time in Asia/Dhaka | UTC instant | Returned only on |
+|---|---|---|
+| 1 Dec 23:59 | 1 Dec 17:59 | 1 December |
+| 2 Dec 00:00 | 1 Dec 18:00 | 2 December |
+| 2 Dec 01:00 | 1 Dec 19:00 | 2 December |
+| 2 Dec 23:59 | 2 Dec 17:59 | 2 December |
+| 3 Dec 00:00 | 2 Dec 18:00 | 3 December |
+
+An independent owner-view check with a London browser timezone returned one, three and one records across the three dates. Five distinct IDs appeared exactly once. One case also had a later update date. Creation time still determined its calendar day. SQLite values for creation, change, occurrence and update timestamps matched before and after filtering. Case creation remained an integer epoch millisecond value. The permanent browser regression used a Los Angeles timezone, checked both My reports and Nearby map, and included 2 December at 23:59:59.999. The Node regression also checked a year rollover and exact inclusive numeric bounds.
+
+### Change scope and limitations
+
+The complete seven-file change matched the captured pre-fix sources at 185 added and 10 removed lines. The five implementation files are [platform/cases.mjs](platform/cases.mjs), [platform/staff.mjs](platform/staff.mjs), [public/case.mjs](public/case.mjs), [public/citizen.mjs](public/citizen.mjs) and [public/ui.mjs](public/ui.mjs). The two test files are [tests/operations.test.mjs](tests/operations.test.mjs) and [tests/browser-operations.mjs](tests/browser-operations.mjs). Existing tests were retained. The verification documentation consists of this report, [SRS completion](SRS_COMPLETION.md) and the [gap audit](audit/RESQ_HELPER_GAP_AUDIT.md).
+
+There is no migration, retrospective repair or change to the authorization rules. Applying a valid decision corrects the state of an already inconsistent case. The run did not inspect the live database for such cases. The verified scope is the local prototype.
+
+## Integrated responder operations verification · 3 December 2026
+
+The final local run used Windows, Node 22.13.1, SQLite and Microsoft Edge through Playwright. Worker fixtures used memory or temporary database files. Each browser server used a separate disposable data directory. The real HELPER account database, keys, mailbox and evidence were outside this run.
+
+| Final run | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Existing Node platform, operations and guidance tests | 25 (9 + 13 + 3) | 0 | 0 |
+| New responder operations Node tests | 14 | 0 | 0 |
+| **All Node tests** | **39** | **0** | **0** |
+| Existing workspace, operations and bilingual guidance browser suites | 3 suites | 0 | 0 |
+| Integrated responder browser workflow | 1 suite | 0 | 0 |
+| **All browser suites** | **4 suites** | **0** | **0** |
+| Additional CSV-import invocation, both widths | 1 invocation | 0 | 0 |
+
+The final commands were `npm.cmd test` and `npm.cmd run test:browser`. The optional CSV check ran `node --experimental-sqlite tests/browser.mjs` in its own process with `HELPER_TEST_IMPORT_ONLY=1` and `HELPER_TEST_PORT=18994`. All exited zero. The three existing suites retained their original assertions, including bilingual guidance, SOS/manual map selection, reconsideration, Dhaka date boundaries and private messaging. [Node regressions](tests/responder-operations.test.mjs) · [Integrated browser suite](tests/responder-browser.mjs) · [Package commands](package.json)
+
+| Check | Observed result |
+|---|---|
+| Fresh and populated migrations | Fresh 0001–0003 startup produced empty operational tables, an OK integrity result and zero foreign-key violations. A previous-schema fixture included accounts, team, private case, assignment, existing shared position and classifier analysis. All six original tables compared equal before and after upgrade and after reopening. One backup and one legacy assignment existed across two starts. No acceptance, rejection, first update, completion or historical score was generated. |
+| Concurrent actions | Concurrent accept/reject on one offer produced one success and one conflict. Competing accepts for two incidents could claim the responder once. Two handover initiations produced one request. Concurrent accept, reject and sender cancellation produced one decision and one responsible responder. Retrying acceptance created one successor. An injected notice failure rolled back the entire transfer. The existing status transaction rollback test also passed. |
+| Responsibility and private access | Before handover acceptance, the original responder could message and see evidence. The recipient could see the request. After acceptance the outgoing responder lost private detail, messages, evidence, status/update writes, position writes and desk membership. Other assigned responders kept access. A qualified nearby viewer received only the community projection. A previously authorized message held until after transfer could write neither message nor notice. |
+| Authorization and validation | Guest, citizen, wrong recipient, other department, and roles with disabled dispatch, analytics or assigned-case permission were tested. Duty changes were attributed to the signed-in responder. Invalid decisions, malformed team values, missing rejection reasons and wrong HTTP methods received validation or permission errors. Aggregate results and filter choices were department-scoped and omitted case IDs and completion notes. |
+| Completion and metrics | Known inputs verified pending, accepted, rejected, completed, handover and cancellation counts, date bounds, responder/team filters, both timing means, sample counts and missing intervals. Closure released assignments without recording a completion. Explicit completion required an accepted assignment, outcome, notes and actor. |
+| Confidence and human review | Keyword fallback and unmatched vocabulary returned null. A balanced trained fixture returned 0.5 and a distinguishing term returned 11/12. Intake preserved the original score after the training data changed. A low score created a scoped human-review entry while the case remained Pending. A reviewer subsequently verified it. The nearby response omitted classification metadata. |
+| Browser controls and error states | At 390 and 1440 pixels Edge exercised duty changes, dispatch, acceptance, transfer, completion and filters. It checked no horizontal overflow or uncaught page errors, visible progress during a pending save, recovery from a failed duty fetch, trained-model score text, and absence of a percentage on fallback. At 390 pixels it also checked an actionable stale-offer error, rejection followed by a fresh offer, and report-load retry. The optional CSV operation passed at both widths. |
+
+**Issues found during verification.** The first additional API and late-completion regression run passed 11 of 13 tests. An object-valued team ID reached SQLite and produced 503. A late completion cleared the shared position of a newer assignment after a case reopened. Team input validation now returns 400, and clearing a position requires that no active assignment exists for that case and person. Both tests passed on rerun. The first team-edit fixture placed its setup outside the test and failed at module load. After moving setup into the fixture, the compatibility regression reproduced a 409 when a dispatcher edited an active responder’s team. The restored team-edit action preserved the same assignment ID, earlier acceptance and shared position. A stale assignment ID returned 409. The browser exercised the edit while the responder remained responsible. The first integrated browser run timed out on an exact label locator for a select. Targeting the named control fixed the test selector. The final browser run exercised the entire filter and verified the resulting counts. The 503 responses intentionally injected by rollback and browser recovery fixtures are expected assertions.
+
+**Changed files (19).** Persistence and server changes are `migrations/0003_responder_operations.sql`, `platform/api.mjs`, `platform/cases.mjs`, `platform/intelligence.mjs`, `platform/live.mjs`, `platform/responder-operations.mjs` and `platform/staff.mjs`. The browser changes are `public/case.mjs`, `public/citizen.mjs`, `public/performance.mjs`, `public/responder-operations.mjs`, `public/staff.mjs` and `public/workspace.mjs`. The test changes are `package.json`, `tests/responder-operations.test.mjs` and `tests/responder-browser.mjs`. The documentation changes are this report, [SRS completion](SRS_COMPLETION.md) and the [feature audit](audit/RESQ_HELPER_GAP_AUDIT.md).
+
+**Limits of this evidence.** The races and migrations ran against the project’s local SQLite adapter. Hosted D1, real dispatch, physical arrival, continuous presence and field performance were outside the test environment. The score is an uncalibrated model-relative value. The stored version identifies the classifier implementation. A representative labelled dataset would be needed to establish calibration.

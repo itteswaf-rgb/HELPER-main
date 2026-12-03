@@ -1,0 +1,20 @@
+HELPER on this PC
+
+Open Start HELPER.cmd from this folder. The launcher opens the workspace directly.
+Keep the terminal open while using the site.
+
+Workspace: http://127.0.0.1:8787/workspace.html
+Community board: http://127.0.0.1:8787/
+
+The workspace offers reporting, receipts, messages, map, and alerts after sign-in.
+Agency controls appear on authorized staff accounts.
+
+Development OTPs are stored in .helper-local/development-mailbox.jsonl.
+Use fictional data. See the Windows quick-start guide for creating a local
+operator and approving a citizen account.
+
+Backups (stop HELPER before restoring)
+  npm.cmd run backup
+  npm.cmd run backup -- --verify backups\<folder>
+  npm.cmd run backup -- --restore backups\<folder>
+Snapshots contain private data and secret keys. Keep them private.

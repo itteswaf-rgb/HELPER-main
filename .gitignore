@@ -1,0 +1,14 @@
+node_modules/
+.wrangler/
+.helper-local/
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+backups/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.jsonl
+bootstrap-*.sql
+.helper-local.*/
