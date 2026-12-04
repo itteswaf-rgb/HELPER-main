@@ -19,7 +19,7 @@ before(async()=>{
  await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Fixture server stopped');})]);
  const DB=openDatabase(path.join(data,'helper.sqlite'));db=DB.raw;
  const env={DB,APP_SECRET:fs.readFileSync(path.join(data,'app.key'),'utf8')};
- for(const [id,role,dept] of [['resident','citizen',null],['fire-desk','supervisor','fire'],['police-desk','supervisor','police']]){
+ for(const [id,role,dept] of [['resident','citizen',null],['fire-desk','supervisor','fire'],['police-desk','supervisor','police'],['route-one','responder','fire'],['route-two','responder','fire']]){
   db.prepare("INSERT INTO accounts(id,name,email,phone,password,status,role,department,document_type,created) VALUES(?,?,?,?,?,'active',?,?,'fixture',?)")
    .run(id,id,id+'@example.test',id,'fixture',role,dept,Date.now());
   tokens[id]=(await issueSession(env,{id},'audit-browser',false)).cookie.split(';')[0].slice('helper_session='.length);
@@ -130,4 +130,79 @@ test('J3 Settings uploads, decodes, replaces and reloads owner-specific PNG and 
  await visit(page,'fire-desk','/workspace.html#settings');await form.waitFor();assert.equal(await picture.count(),0);
  await upload(png,200);await displayed(png,2,3);
  await visit(page,'resident','/workspace.html#settings');await displayed(jpeg,4,2);
+});
+
+test('G10 case map shows only authorized current route estimates and recovers from map-data failure',async t=>{
+ const page=await context.newPage();t.after(()=>page.close());
+ const {id}=await (async()=>{
+  await visit(page,'resident','/workspace.html#mine');
+  const response=await page.request.post(url+'/api/v2/cases',{data:{title:'Route fixture',details:'Smoke near the route fixture station',category:'Fire',area:'Mirpur',lat:23.8,lon:90.4,visibility:'authority'}});
+  assert.equal(response.status(),201);return response.json();
+ })();
+ const route='/workspace.html#case/'+id, endpoint=url+'/api/v2/cases/'+id;
+ const post=async(who,action,data)=>{
+  const r=await page.request.post(endpoint+'/'+action,{data,headers:{Cookie:'helper_session='+tokens[who]}});
+  assert.equal(r.status(),200,await r.text());
+ };
+ await post('fire-desk','verify',{result:'valid'});
+ for(const [person,lat,lon] of [['route-one',23.71,90.31],['route-two',23.73,90.33]]){
+  await post('fire-desk','assign',{responder:person});
+  await post(person,'position',{lat,lon});
+ }
+ const paths=page.locator('#detail-map path[stroke-dasharray]');
+ const readPaths=()=>page.evaluate(async()=>{
+  const {state}=await import('/ui.mjs'),lines=[];
+  state.map.eachLayer(layer=>{if(layer instanceof L.Polyline)lines.push(layer.getLatLngs().map(p=>[p.lat,p.lng]));});
+  return lines.sort((a,b)=>a[0][0]-b[0][0]);
+ });
+ for(const [width,who] of [[390,'fire-desk'],[1440,'route-one']]){
+  await page.setViewportSize({width,height:900});await visit(page,who,route);
+  await paths.first().waitFor();
+  assert.deepEqual(await readPaths(),[[[23.71,90.31],[23.8,90.4]],[[23.73,90.33],[23.8,90.4]]]);
+  await page.getByText(/Dashed lines show straight-line/).waitFor();
+  await page.getByText(/Base map tiles unavailable/).waitFor();
+  assert.equal(await page.locator('#detail-map .leaflet-marker-icon').count(),3);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+ }
+ await visit(page,'resident',route);await page.locator('#detail-map .leaflet-marker-icon').first().waitFor();
+ assert.equal(await paths.count(),0);
+ await visit(page,'police-desk',route);await page.getByText('Case unavailable.',{exact:true}).waitFor();
+ assert.equal(await paths.count(),0);
+ const denied=await page.request.get(endpoint);assert.equal(denied.status(),404);
+ const nearby=await (async()=>{
+  db.prepare("UPDATE incident_cases SET visibility='nearby' WHERE report_id=?").run(id);
+  db.exec(`UPDATE accounts SET preferences='{"area":"Mirpur"}' WHERE id='police-desk'`);
+  const r=await page.request.get(endpoint);assert.equal(r.status(),200);return r.json();
+ })();
+ assert.equal(nearby.responders,undefined);assert.equal(nearby.staff,undefined);
+ await page.reload();await page.locator('#detail-map .leaflet-marker-icon').waitFor();assert.equal(await paths.count(),0);
+ await visit(page,'fire-desk',route);await paths.first().waitFor();
+ await page.route(endpoint,r=>r.fulfill({status:503,contentType:'application/json',body:'{"error":"Fixture outage"}'}),{times:1});
+ const refresh=()=>page.evaluate(async()=>{const {state}=await import('/ui.mjs');await state.refresh?.().catch(()=>{});});
+ await refresh();await page.getByText(/Case map update unavailable/).waitFor();assert.equal(await paths.count(),0);
+ await refresh();await paths.first().waitFor();
+ // A duplicate origin is drawn once. A coincident incident/position produces no line.
+ await post('route-two','position',{lat:23.71,lon:90.31});await refresh();assert.equal(await paths.count(),1);
+ await post('route-two','position',{lat:23.8,lon:90.4});
+ db.prepare("UPDATE assignments SET seen=? WHERE report=? AND responder='route-one'").run(Date.now()-120001,id);
+ await refresh();assert.equal(await paths.count(),0);
+ await page.getByText(/Route estimate unavailable/).waitFor();
+ await post('route-one','position',{lat:23.71,lon:90.31});await refresh();assert.equal(await paths.count(),1);
+ db.prepare("UPDATE assignments SET lat=91 WHERE report=? AND responder='route-one'").run(id);
+ await refresh();assert.equal(await paths.count(),0);
+ assert.equal((await (await page.request.get(endpoint)).json()).responders.find(x=>x.responder==='route-one').lat,null);
+ db.prepare('UPDATE reports SET lat=NULL WHERE id=?').run(id);
+ await refresh();assert.equal(await paths.count(),0);
+ db.prepare('UPDATE reports SET lat=23.8 WHERE id=?').run(id);
+ await post('route-one','position',{lat:23.71,lon:90.31});await refresh();assert.equal(await paths.count(),1);
+ const other=await page.request.post(url+'/api/v2/cases',{
+  headers:{Cookie:'helper_session='+tokens.resident},
+  data:{title:'Second route fixture',details:'Private report with no responders assigned',category:'Fire',area:'Mirpur',lat:23.83,lon:90.43}
+ });
+ assert.equal(other.status(),201);
+ await page.goto(url+'/workspace.html#case/'+(await other.json()).id);
+ await page.getByRole('heading',{name:'Second route fixture'}).waitFor();
+ assert.equal(await readPaths().then(lines=>lines.length),0);
+ await page.goto(url+route);await paths.first().waitFor();
+ await post('fire-desk','status',{stage:'Resolved'});await refresh();assert.equal(await paths.count(),0);
 });

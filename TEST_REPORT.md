@@ -2,6 +2,21 @@
 ## Executed locally
 The Worker API integration suite runs directly against the Worker fetch handler, using real SQLite transactions, Web Crypto, production route handlers and disposable records. Email, SMS, CAPTCHA and object storage use explicit test adapters.
 
+
+## G10 geographic route visualization · 4 December 2026
+
+Starting checkpoint `18b8df4`. The case detail map now renders a dashed straight-line estimate from each distinct valid, recent shared responder position to the current incident pin. Point markers represent the recorded endpoints. Route geometry is computed in the browser from the existing case response. G11 area centroids are aggregate statistics and serve a separate map.
+
+| Run | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Node platform, operations, guidance and responder regressions | 46 | 0 | 0 |
+| New route geometry tests | 2 | 0 | 0 |
+| All browser suites | 5 suites | 0 | 0 |
+| Optional CSV import | 1 invocation at two widths | 0 | 0 |
+
+The browser audit suite ran four checks. G10 checked two responder estimates, exact endpoints, separate markers, 390px and 1440px layouts, an incident with no assignments, duplicate and coincident locations, invalid and missing positions, stale fixes, closure, department denial, and restricted nearby and owner views. A failed case response hid the route and a successful refresh restored it. With tiles blocked, the map displayed the pins, lines and a tile status message. The suite recorded no uncaught browser errors. Node also covered withheld and malformed inputs, and the existing responder regression exercised post-transfer location access.
+
+Commands were `npm.cmd test` and `npm.cmd run test:browser`. The optional CSV invocation ran `node --experimental-sqlite tests/browser.mjs` with `HELPER_TEST_IMPORT_ONLY=1` and `HELPER_TEST_PORT=18994`. All tests used disposable data. The route calculation requires no schema migration or routing service. Road directions, travel-time estimates and movement history are outside G10's verified scope. [Route tests](tests/case-routes.test.mjs) · [Browser verification](tests/audit-browser.mjs)
 | Workflow | Result and scope |
 |---|---|
 | Existing database upgrade | SQLite snapshot produced, legacy row preserved, repeated migrations successful and foreign-key checks clean. |

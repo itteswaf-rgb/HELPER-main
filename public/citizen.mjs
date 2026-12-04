@@ -1,3 +1,4 @@
+import {validMapPoint} from './case-routes.mjs';
 import {confidenceText} from './responder-operations.mjs';
 import {$,state,tr,api,show,esc,a,title,panel,field,select,check,area,form,bind,click,toast,navTo,cats,stages,geo,empty,casesHtml,date,startOfDhakaDay} from './ui.mjs';
 export async function home(){
@@ -39,12 +40,13 @@ export async function report(sos=false){
  click('suggest',async()=>{const f=$('#report');const r=await api('assistant',{details:f.elements.details.value});f.elements.category.value=r.category;toast('Suggested '+r.category+'. '+confidenceText(r.confidence)+'. You can change the category.');});
  bind('report',async(o)=>{const r=await api('cases',{...o,...pin,requestId,sos,title:sos?'Emergency SOS':o.title,anonymous:!!o.anonymous,affected:o.affected===''?null:Number(o.affected)});show(title('Report received')+panel('Your private receipt','<p>Save this receipt to track your report.</p><pre>'+esc(r.receipt)+'</pre>'+a('case/'+r.id,'Open case')));});
 }
-export function drawMap(el,items,responders=[]){
+export function drawMap(el,items,responders=[],{routes=[],onTileError}={}){
  if(!window.L){el.textContent='Map unavailable. Locations appear in the list.';return;}
  if(state.map){state.map.remove();state.map=null;}
  const map=state.map=L.map(el,{scrollWheelZoom:false}).setView([23.76,90.39],10);
- L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
- const points=[];for(const v of [...items,...responders]){if(v.lat==null||v.lon==null)continue;const label=v.title||v.name||'Responder';const node=document.createElement('div');const b=document.createElement('strong');b.textContent=label;node.append(b,document.createElement('br'),document.createTextNode(v.stage||'Assigned responder'));if(v.changed)node.append(document.createElement('br'),document.createTextNode(date(v.changed)));if(v.id){const link=document.createElement('a');link.href='#case/'+encodeURIComponent(v.id);link.textContent='Open case';node.append(document.createElement('br'),link);}
+ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).on('tileerror',()=>onTileError?.()).addTo(map);
+ for(const route of routes)L.polyline(route,{className:'estimated-case-route',color:'#174e77',weight:4,dashArray:'8 6',interactive:false}).addTo(map);
+ const points=[];for(const v of [...items,...responders]){if(!validMapPoint(v))continue;const label=v.title||v.name||'Responder';const node=document.createElement('div');const b=document.createElement('strong');b.textContent=label;node.append(b,document.createElement('br'),document.createTextNode(v.stage||'Assigned responder'));if(v.changed)node.append(document.createElement('br'),document.createTextNode(date(v.changed)));if(v.id){const link=document.createElement('a');link.href='#case/'+encodeURIComponent(v.id);link.textContent='Open case';node.append(document.createElement('br'),link);}
  const cls=v.name?'responder':v.stage==='Resolved'?'resolved':({'Fire':'fire','Medical Emergency':'medical','Accident':'accident','Natural Disaster':'disaster'}[v.category]||'');L.marker([v.lat,v.lon],{title:label,icon:L.divIcon({className:'',html:'<div class="dot '+cls+'"></div>',iconSize:[16,16]})}).bindPopup(node).addTo(map);points.push([v.lat,v.lon]);}if(points.length)map.fitBounds(points,{padding:[30,30],maxZoom:14,animate:false});return map;
 }
 export async function listing(scope){

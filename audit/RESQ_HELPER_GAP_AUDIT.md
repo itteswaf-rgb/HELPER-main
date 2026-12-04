@@ -10,14 +10,16 @@ Dispatchers can now offer work to individuals or teams, see who accepted and fol
 
 | Classification | Requirements |
 |---|---:|
-| IMPLEMENTED AND VERIFIED | 93 |
+| IMPLEMENTED AND VERIFIED | 94 |
 | IMPLEMENTED, NOT VERIFIED | 0 |
 | PARTIALLY IMPLEMENTED | 41 |
-| MISSING | 1 |
+| MISSING | 0 |
 | NOT APPLICABLE / DEFERRED | 2 |
 | **Total** | **137** |
 
 **Local verification, 4 December 2026.** D9, G11 and J3 passed their API and browser checks. All 46 Node tests, five browser suites and the additional CSV-import invocation passed. The dedicated seven-test database compatibility rerun also passed. [Test results](../TEST_REPORT.md)
+
+**G10 verification.** The authorized case map draws labelled straight-line estimates from valid shared positions to the reported incident pin. Local regression passed all 48 Node tests and all five browser suites. [Route test evidence](../TEST_REPORT.md)
 
 **Scope.** The denominator is one row per bullet in the supplied A–J baseline. Repeated requirements in different sections, such as emergency contacts, remain separate rows. I also read Requirements Analysis §§2.1–2.10 of the original Group 09 report. Section 12 covers finer details and nonfunctional targets that the A–J list consolidates. Counts from the earlier project audit and results from historical test reports were not carried forward. The root already contained an audit, so this edition is in the `audit` directory. [Original RESQ engineering report](<C:/Users/user/Downloads/resq-software-engineering-main/resq-software-engineering-main/Mid_Final_Report_Section-G_Group-09.docx>) · [Earlier HELPER audit](../RESQ_HELPER_GAP_AUDIT.md)
 
@@ -181,7 +183,7 @@ File links trace the UI into its handler. The common API router and session guar
 | <a id="req-g7"></a>**G7** Time-range filters | IMPLEMENTED AND VERIFIED | [public/citizen.mjs][src-ct], [public/ui.mjs][src-ui] | [platform/cases.mjs][src-ca] | `incident_cases`, `reports` | [X14](#x14) [O13](#o13) [B2](#b2) [Z2](#z2) | The map applies rolling windows and custom Dhaka calendar dates. The browser regression verified the case IDs and marker counts for three adjacent days, including the last millisecond before midnight. The API preserves its inclusive numeric until parameter for existing callers. |
 | <a id="req-g8"></a>**G8** Dynamic responder location updates | IMPLEMENTED AND VERIFIED | [public/case.mjs][src-cd], [public/citizen.mjs][src-ct], [public/workspace.mjs][src-ws] | [platform/cases.mjs][src-ca], [platform/api.mjs][src-rt], [platform/live.mjs][src-li] | `assignments`, `incident_cases` | [P5](#p5) | An assigned responder posts successive points. The reporter reads the newest and detail refreshes its marker. Stale or closed cases hide exact coordinates. No physical moving-device or hosted two-second guarantee was measured. |
 | <a id="req-g9"></a>**G9** Nearby incident awareness | IMPLEMENTED AND VERIFIED | [public/citizen.mjs][src-ct], [public/case.mjs][src-cd] | [platform/cases.mjs][src-ca] | `reports`, `incident_cases`, `accounts` | [P5](#p5) [X14](#x14) | The community layer is filtered to reviewed, opted-in incidents in the viewer’s saved area. The API strips private fields and rounds coordinates. Area is user-selected. |
-| <a id="req-g10"></a>**G10** Responder route visualization | MISSING | [public/citizen.mjs][src-ct], [public/case.mjs][src-cd], [public/services.mjs][src-sv] | [platform/cases.mjs][src-ca] | `assignments`, `reports` | No matching test | The map shows a point for incident and responder and can sort station distance. It has no route geometry, directions, breadcrumb trail or estimated path. Define an authorized viewer and a route source first. |
+| <a id="req-g10"></a>**G10** Responder route visualization | IMPLEMENTED AND VERIFIED | [Case map][src-cd], [Route geometry](../public/case-routes.mjs), [Leaflet drawing][src-ct] | [Scoped case and position data][src-ca] | `assignments`, `reports` | [Geometry tests](../tests/case-routes.test.mjs) · [Browser verification](../tests/audit-browser.mjs) | Authorized case staff and assigned responders see dashed straight-line estimates between distinct fresh shared points and the incident pin. The map retains separate markers for the recorded endpoints. Road routing, travel times and movement history are outside this feature. |
 | <a id="req-g11"></a>**G11** Geographic incident analysis | IMPLEMENTED AND VERIFIED | [public/staff.mjs][src-sf] | [platform/staff.mjs][src-st], [platform/extras.mjs][src-ex] | `reports`, `incident_cases` | [API tests](../tests/operations.test.mjs) · [Browser verification](../tests/audit-browser.mjs) | Case-insensitive area cohorts count verified cases within department scope. The five-report threshold and both historical and 28-day centroids were checked against known values. Edge rendered the expected map circle and omitted areas without valid coordinate pairs. |
 | <a id="req-g12"></a>**G12** Heatmaps | PARTIALLY IMPLEMENTED | [public/staff.mjs][src-sf] | [platform/extras.mjs][src-ex], [platform/staff.mjs][src-st] | `reports`, `incident_cases` | [O9](#o9) [B1](#b1) (adjacent) | Staff can draw fixed-radius circles around area averages with opacity based on crime count. This is a coarse area display. No incident density surface or user-facing heat layer was found. |
 
@@ -244,9 +246,7 @@ File links trace the UI into its handler. The common API router and session guar
 
 ## 5. Confirmed missing features
 
-| ID | Missing capability | What distinguishes it from existing functionality |
-|---|---|---|
-| G10 | Responder route visualization | The case map has points and the station list has straight-line distances. There is no route between two points. |
+The audit has zero requirements classified as missing.
 
 ## 6. Partially implemented features
 
@@ -297,17 +297,18 @@ Findings here come from authorization tests and source inspection. Where a risk 
 
 ## 10. Testing results
 
-**Environment.** Windows, Node 22.13.1, the local SQLite adapter and Edge through Playwright Core. The Node and browser fixtures use disposable data. The final package scripts run all four Node files and all five browser suites.
+**Environment.** Windows, Node 22.13.1, the local SQLite adapter and Edge through Playwright Core. The Node and browser fixtures use disposable data. The final package scripts run all five Node files and all five browser suites.
 
 | Run | Executed | Passed | Failed | Skipped / unable to run |
 |---|---:|---:|---:|---|
 | Existing platform Node file | 9 tests | 9 | 0 | 0 |
 | Operations Node file, including seven D9/G11/J3 tests | 20 tests | 20 | 0 | 0 |
 | Existing guidance Node file | 3 tests | 3 | 0 | 0 |
-| New responder operations Node file | 14 tests | 14 | 0 | 0 |
+| Responder operations Node file | 14 tests | 14 | 0 | 0 |
+| Case route geometry Node file | 2 tests | 2 | 0 | 0 |
 | Existing workspace, operations and public-guidance browser suites | 3 suites | 3 | 0 | 0 |
 | Integrated responder operations browser suite | 1 suite, 2 widths | 1 | 0 | 0 |
-| Audit browser suite for D9, G11 and J3 | 1 suite, 3 checks | 1 | 0 | 0 |
+| Audit browser suite for D9, G10, G11 and J3 | 1 suite, 4 checks | 1 | 0 | 0 |
 | Optional CSV-import mode of the workspace browser suite | 1 invocation, 2 widths | 1 | 0 | 0 |
 | Original supplemental audit, before fixes (historical) | 18 checks | 16 | 2 | 0 |
 | Independent final checks: reviewer reconsideration/authorization, public withholding, authority rejection, Dhaka calendar/storage | 4 workflows | 4 | 0 | 0 |
@@ -428,19 +429,15 @@ X1–X10 and X15–X16 used the real Worker fetch handler with temporary in-memo
 
 **Operational risks.** Individual tracking and performance reports aggregate sensitive employee data. Define access, retention and a fair denominator before exposing them. Notification fan-out can partially complete across multiple writes or provider calls, and a provider may accept a message without delivering it. Plan for idempotency and visible failure states. Store/restore procedures should protect both backups and the included keys. These are prerequisites for operational evaluation of the prototype.
 
-## 13. File and module map for each missing requirement
+## 13. G10 route scope
 
-G10 is the outstanding missing requirement. The five former gaps now have implementation and test links in section 4.
-
-| Missing requirement | Existing client files likely to change | Existing backend and schema touchpoints | Acceptance evidence to add when implemented |
-|---|---|---|---|
-| G10 · Route visualization | [Case detail and responder sharing](../public/case.mjs), [Leaflet drawing](../public/citizen.mjs) | [Scoped case/position data](../platform/cases.mjs), [router](../platform/api.mjs) if routing is server-mediated, and [asset/network policy](../public/_headers) if using an external routing service. Current assignments hold only the latest point. A planned route need not retain a movement history. | Verify route geometry, permissioned viewers, stale/closed handling and offline fallback on the [workspace browser fixture](../tests/browser.mjs). Add a retention rule before retaining actual tracks. |
+The case map derives its estimates from the existing case detail response. Assigned responders and staff with case access can see routes for the current incident. Closing or holding the case, clearing a fix or losing access removes the relevant route. A failed case refresh hides route geometry until the data is available again. Existing Leaflet overlays work when base tiles fail. [Case map](../public/case.mjs) · [Route geometry](../public/case-routes.mjs)
 
 ## Closing summary
 
-**137 inspected · 93 implemented and verified · 0 implemented but unverified · 41 partial · 1 missing · 2 deferred.**
+**137 inspected · 94 implemented and verified · 0 implemented but unverified · 41 partial · 0 missing · 2 deferred.**
 
-E5, E7, E9, E15 and I4 moved from missing to verified for the local prototype. E4 and E11 moved from partial to verified on evidence of workload release and structured completion. G10, responder route visualization, remains missing.
+E5, E7, E9, E15 and I4 moved from missing to verified for the local prototype. E4 and E11 moved from partial to verified on evidence of workload release and structured completion. G10 is verified for straight-line visualization of authorized case locations.
 
 The milestone covers coordination between HELPER accounts. Duty reflects a declaration and recorded workload. Reported intervals measure actions inside HELPER. Classification scores require calibration before interpretation as real-world probabilities.
 

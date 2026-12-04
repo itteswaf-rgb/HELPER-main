@@ -1,5 +1,9 @@
 # HELPER SRS verification · 2 December 2026
 
+
+## G10 geographic route visualization · 4 December 2026
+
+The case map shows labelled straight-line estimates to the incident pin for authorized staff and assigned responders with valid, recent shared location data. Separate markers identify the recorded points. Tests covered scope and department isolation, multiple responders, unavailable locations and requests, and mobile and desktop layouts. All 48 Node tests and five browser suites passed. [Test evidence](TEST_REPORT.md) · [Audit classification](audit/RESQ_HELPER_GAP_AUDIT.md#req-g10)
 Compared the shipping Windows source with the published RESQ report (main at 964b189, README and report only). SRS_FEATURE_CHECKLIST.md contains the paragraph-level mapping. TEST_REPORT.md and CHATBOT_IMPLEMENTATION_REPORT.md supply test evidence.
 
 | SRS module | Implemented and tested | Other classification and remaining work at baseline |

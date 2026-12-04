@@ -65,7 +65,12 @@ export async function caseAction(req,env,u,id,action,o){
   const events=await all(db,'SELECT kind,body,created FROM case_history WHERE report=? ORDER BY id DESC LIMIT 80',id);
   const recommended=staff?await one(db,"SELECT count(DISTINCT c.report_id) AS cases,count(DISTINCT a.responder) AS responders FROM incident_cases c JOIN reports r ON r.id=c.report_id JOIN assignments a ON a.report=c.report_id WHERE c.stage='Resolved' AND c.department=? AND r.category=?",c.department,c.category):null;
   const responders=await all(db,'SELECT a.responder,u.name,a.seen,a.lat,a.lon,a.accuracy,a.work_state AS state FROM current_case_assignments a JOIN accounts u ON u.id=a.responder WHERE a.report=? AND u.status=\'active\'',id);
-  for(const r of responders){r.stale=r.seen!=null&&r.seen<t-120000;if(r.stale||['Resolved','False / Needs Review'].includes(c.stage))r.lat=r.lon=null;}
+  for(const r of responders){
+  r.stale=r.seen!=null&&r.seen<t-120000;
+  const fresh=Number.isFinite(r.seen)&&r.seen>=t-120000&&r.seen<=t;
+  const valid=Number.isFinite(r.lat)&&Math.abs(r.lat)<=90&&Number.isFinite(r.lon)&&Math.abs(r.lon)<=180;
+  if(!fresh||!valid||['Resolved','False / Needs Review'].includes(c.stage))r.lat=r.lon=null;
+ }
   const media=await all(db,'SELECT id,mime,size,created FROM evidence WHERE report=?',id);
   const reporter=staff?await one(db,'SELECT name,phone,email FROM accounts WHERE id=?',c.owner):null;
   const classification=await one(db,'SELECT a.suggested,a.model,s.version,s.score,s.basis,s.review_requested FROM analysis a LEFT JOIN case_confidence s ON s.report=a.report WHERE a.report=?',id);
