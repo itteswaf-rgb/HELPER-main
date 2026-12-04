@@ -57,8 +57,8 @@ export async function staffRoute(env,req,u,path,o,ctx){
   const delivery=await all(db,'SELECT channel,state,count(*) AS total FROM delivery GROUP BY channel,state ORDER BY channel,state');
   const jobs=await one(db,'SELECT count(*) AS n FROM case_delivery_jobs'),last=await one(db,"SELECT value FROM system_state WHERE name='last_maintenance'");
   const started=now();await one(db,'SELECT count(*) AS n FROM accounts');
-  const memory=globalThis.process?.memoryUsage?.().rss??null;
-  return reply({delivery,pendingCaseJobs:jobs.n,lastMaintenance:last?Number(last.value):null,queryMs:now()-started,uptimeSeconds:globalThis.process?.uptime?Math.floor(process.uptime()):null,memoryBytes:memory,adapters:{delivery:env.DEV_DELIVERY?'development (nothing leaves this computer)':'provider configuration',captcha:env.DEV_CAPTCHA?'development':env.TURNSTILE_SECRET?'configured':'unconfigured',identity:env.IDENTITY_API_URL?'configured':'unconfigured',dispatch:'not connected to emergency services'}});
+  const runtime=env.HOSTED_RUNTIME?null:globalThis.process;
+  return reply({delivery,pendingCaseJobs:jobs.n,lastMaintenance:last?Number(last.value):null,queryMs:now()-started,uptimeSeconds:runtime?.uptime?Math.floor(runtime.uptime()):null,memoryBytes:runtime?.memoryUsage?.().rss??null,adapters:{delivery:env.DEV_DELIVERY?'development (nothing leaves this computer)':'provider configuration',captcha:env.DEV_CAPTCHA?'development':env.TURNSTILE_SECRET?'configured':'unconfigured',identity:env.IDENTITY_API_URL?'configured':'unconfigured',dispatch:'not connected to emergency services'}});
  }
  if(path==='teams'){
   await need(db,u,'dispatch');

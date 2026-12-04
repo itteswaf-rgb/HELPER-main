@@ -12,7 +12,11 @@ import {classify,training} from './intelligence.mjs';
 import {evidenceLimit,evidenceTypes,evidenceKey} from './media.mjs';
 import {drain,dispatchIncident,emailCapability,smsCapability} from './delivery.mjs';
 export async function maintenance(env){
- for(const job of await all(env.DB,'SELECT report FROM case_delivery_jobs LIMIT 20'))await dispatchIncident(env,job.report);
+ const jobs=await all(env.DB,'SELECT report FROM case_delivery_jobs LIMIT ?',env.HOSTED_RUNTIME?1:20);
+ for(const job of jobs){
+  try{await dispatchIncident(env,job.report);}
+  catch{console.error('HELPER case delivery remains pending');}
+ }
  await drain(env);const t=now();await run(env.DB,"INSERT OR REPLACE INTO system_state VALUES('last_maintenance',?)",String(t));await env.DB.batch([st(env.DB,'DELETE FROM challenges WHERE expires<?',t),st(env.DB,'DELETE FROM web_challenges WHERE expires<?',t),st(env.DB,'DELETE FROM sessions WHERE expires<?',t),st(env.DB,'DELETE FROM delivery WHERE valid_until<?',t-86400000),st(env.DB,'DELETE FROM report_submissions WHERE created<?',t-600000),st(env.DB,'DELETE FROM rate_windows WHERE expires<=?',Math.floor(t/600000))]);
  await env.DB.batch([st(env.DB,'DELETE FROM location_shares WHERE expires<=?',t),
   st(env.DB,'DELETE FROM alert_locations WHERE updated<=?',t-86400000),
@@ -27,8 +31,8 @@ export async function platform(req,env,ctx){
  try{
  const url=new URL(req.url),path=url.pathname.slice('/api/v2/'.length),db=env.DB,method=req.method;
  demand(['GET','POST'].includes(method),405,'Method unavailable.');
- if(path==='health'&&method==='GET'){const t=now();await one(db,'SELECT 1 AS healthy FROM incident_cases LIMIT 1');return reply({database:'available',elapsedMs:now()-t,time:t});}
- if(path==='capabilities'&&method==='GET')return reply({captcha:env.DEV_CAPTCHA?'development':env.TURNSTILE_SITE_KEY||null,mail:emailCapability(env),sms:smsCapability(env),evidence:!!env.EVIDENCE,live:!!env.LIVE,alertInterval:Number((await one(db,"SELECT value FROM platform_config WHERE name='alert_interval_seconds'"))?.value||4),alertCooldown:Number((await one(db,"SELECT value FROM platform_config WHERE name='alert_cooldown_seconds'"))?.value??20)});
+ if(path==='health'&&method==='GET'){const t=now();await one(db,'SELECT 1 AS healthy FROM incident_cases LIMIT 1');return reply(env.HOSTED_RUNTIME?{status:'ok'}:{database:'available',elapsedMs:now()-t,time:t});}
+ if(path==='capabilities'&&method==='GET')return reply({captcha:env.DEV_CAPTCHA?'development':env.TURNSTILE_SITE_KEY||null,mail:emailCapability(env),sms:smsCapability(env),evidence:!!env.EVIDENCE,live:!!env.LIVE,alertInterval:Number((await one(db,"SELECT value FROM platform_config WHERE name='alert_interval_seconds'"))?.value||(env.HOSTED_RUNTIME?30:4)),alertCooldown:Number((await one(db,"SELECT value FROM platform_config WHERE name='alert_cooldown_seconds'"))?.value??20)});
  if(path==='receipt'&&method==='POST'){await throttle(db,req,'receipt-check',40);const o=await body(req);demand(typeof o.receipt==='string'&&o.receipt.length===72,400,'Invalid receipt.');const row=await one(db,'SELECT c.report_id AS id,c.stage,c.changed FROM reports r JOIN incident_cases c ON r.id=c.report_id WHERE r.receipt=?',await digest(o.receipt));demand(row,404,'Receipt unavailable.');return reply(row);}
  if(path==='directory'&&method==='GET')return await directory(env,req,null,null);
  requireAccountSecret(env);

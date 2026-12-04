@@ -28,14 +28,16 @@ export function secureResponse(response,url){
  return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
 }
 
-export function checkRequest(request,url,env){
- if(env.APP_ORIGIN!==undefined){
+export function httpsOrigin(value){
   let origin;
-  try {origin=new URL(env.APP_ORIGIN);}
+  try {origin=new URL(value);}
   catch {demand(false,503,'Service configuration is unavailable.');}
-  demand(origin.protocol==='https:'&&env.APP_ORIGIN===origin.origin,503,'Service configuration is unavailable.');
-  demand(url.origin===origin.origin,421,'This request used an unexpected origin.');
- }
+  demand(origin.protocol==='https:'&&value===origin.origin,503,'Service configuration is unavailable.');
+  return origin.origin;
+}
+
+export function checkRequest(request,url,env){
+ if(env.APP_ORIGIN!==undefined)demand(url.origin===httpsOrigin(env.APP_ORIGIN),421,'This request used an unexpected origin.');
  demand(url.pathname.length<=512&&url.search.length<=2048,414,'Request URL is too long.');
  if(request.method!=='POST')return;
  const origin=request.headers.get('Origin'),site=request.headers.get('Sec-Fetch-Site');

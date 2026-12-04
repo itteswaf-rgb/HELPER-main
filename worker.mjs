@@ -44,7 +44,7 @@ async function requireReviewer(request, env) {
   if(user && central(user) && await allowed(env.DB,user,'verify_case'))return user;
   const supplied = request.headers.get("X-Review-Key");
   if(!supplied)throw new InputError(403,"Sign in with a central reviewer account or use an authorized reviewer password.");
-  if (!env.REVIEW_KEY) throw new InputError(503, "The owner must set the REVIEW_KEY secret before using the desk.");
+  if (!env.REVIEW_KEY) throw new InputError(403, "Sign in with a central reviewer account.");
   const [actual, expected] = await Promise.all([hash(supplied.length<=256?supplied:""), hash(env.REVIEW_KEY)]);
   let mismatch = 0;
   for (let i=0; i<actual.length; i++) mismatch |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
@@ -81,6 +81,7 @@ async function submit(db, input, request) {
 }
 async function route(request, env) {
   const path = new URL(request.url).pathname;
+  if(path==='/api')throw new InputError(404,'Page not found.');
   if (!path.startsWith("/api/")) return env.ASSETS.fetch(request);
   const db = env.DB;
   const reviewer=path==="/api/review"?await requireReviewer(request,env):null;

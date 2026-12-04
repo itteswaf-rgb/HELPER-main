@@ -1,5 +1,5 @@
-import {Problem,demand,str,choice,email,phone,uid,now,one,st,run,seal,open,mac,password,validatePassword,issueSession,reply,throttle,throttleBucket,audit,publicUser,actor,credentialFilter,credentials} from './core.mjs';
-import {enqueue,wake,captcha,notice} from './delivery.mjs';
+import {Problem,demand,str,choice,email,phone,uid,now,one,st,run,seal,open,mac,password,validatePassword,issueSession,reply,throttle,throttleBucket,audit,publicUser,actor,credentialFilter,credentials,clearSession} from './core.mjs';
+import {enqueue,wake,captcha,notice,requireDelivery} from './delivery.mjs';
 const departments=['police','fire','medical','ambulance','army','disaster','other'];
 function randomCode(){const a=new Uint32Array(1);do{crypto.getRandomValues(a);}while(a[0]>=4294000000);return String(a[0]%1000000).padStart(6,'0');}
 function codeField(o){const code=str(o,'code',6,6);demand(/^\d{6}$/.test(code),400,'Enter a six-digit code.');return code;}
@@ -32,6 +32,7 @@ async function consume(env,id,code,purposes){
   demand(r.meta.changes&&hash===item.digest,400,'Code expired or invalid.');return item;
 }
 export async function createAccount(env,o){
+  requireDelivery(env,'email','sms');
   demand(o.kind===undefined||['citizen','authority'].includes(o.kind),400,'Choose a valid account type.');
   const isStaff=o.kind==='authority', id=uid();
   const dept=isStaff?choice(o.department,departments,'department'):null;
@@ -61,7 +62,7 @@ export async function totpCode(secret,step=Math.floor(now()/30000)){
 export async function authRoute(path,req,env,o,ctx){
  const db=env.DB, origin=new URL(req.url).origin;
  if(path==='register'){
-  await throttle(db,req,'registration',12);await captcha(env,req,o.captcha);const u=await createAccount(env,o);
+  await throttle(db,req,'registration',12);requireDelivery(env,'email','sms');await captcha(env,req,o.captcha);const u=await createAccount(env,o);
   const verification={};for(const [k,to] of [['email',u.email],['sms',u.phone]])verification[k]=await challenge(env,u,'verify:'+k,k,to,origin);
   wake(env,ctx);return reply({status:'pending',verification},201);
  }
@@ -74,6 +75,7 @@ export async function authRoute(path,req,env,o,ctx){
  }
  if(path==='resend'||path==='forgot'){
   await throttle(db,req,'code-request',8);const channel=choice(o.channel,['email','sms'],'channel'),dest=channel==='email'?email(o.identifier):phone(o.identifier);
+  requireDelivery(env,channel);
   await throttleBucket(db,'code-recipient|'+await mac(env,channel+'|'+dest),5);
   const u=await one(db,'SELECT * FROM accounts WHERE '+(channel==='email'?'email':'phone')+'=?',dest);
   let token=uid();if(u&&(path==='forgot'?u.status==='active':u.status==='pending')){
@@ -101,6 +103,7 @@ export async function authRoute(path,req,env,o,ctx){
   demand(u.status==='active',403,'Account activation requires contact and identity verification.');
   await throttleBucket(db,'login-challenge|'+u.id,8);
   const purpose='login:'+(o.remember===true?'long':'short'), method=u.mfa;let id;
+  if(method!=='totp')requireDelivery(env,method);
   if(method==='totp'){id=uid();await guardedAuthWrites(db,'SELECT 1 FROM accounts WHERE '+credentialFilter,credentials(u),[st(db,'INSERT OR REPLACE INTO challenges(id,account,purpose,digest,expires) VALUES(?,?,?,?,?)',id,u.id,purpose,'totp',now()+300000)]);}
   else id=await challenge(env,u,purpose,method,method==='sms'?u.phone:u.email,origin);
   wake(env,ctx);return reply({challenge:id,method});
@@ -114,6 +117,6 @@ export async function authRoute(path,req,env,o,ctx){
   else v=await consume(env,id,code,['login:short','login:long']);
   return loginSuccess(env,req,u,v.purpose==='login:long');
  }
- if(path==='logout'){const u=await actor(req,env);await run(db,'UPDATE sessions SET revoked=1 WHERE id=?',u.session_id);return reply({signedOut:true},200,{'Set-Cookie':'helper_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure'});}
+ if(path==='logout'){const u=await actor(req,env);await run(db,'UPDATE sessions SET revoked=1 WHERE id=?',u.session_id);return reply({signedOut:true},200,{'Set-Cookie':clearSession(env)});}
  throw new Problem(404,'Authentication route not found.');
 }

@@ -1,6 +1,6 @@
-import {Problem,demand,str,choice,uid,now,one,all,st,run,reply,seal,open,password,publicUser,prefs,clientPrefs,audit,email,phone,perms,allowed,throttleBucket,actor} from './core.mjs';
+import {Problem,demand,str,choice,uid,now,one,all,st,run,reply,seal,open,password,publicUser,prefs,clientPrefs,audit,email,phone,perms,allowed,throttleBucket,actor,clearSession} from './core.mjs';
 import {totpSecret,totpCode,challenge} from './auth.mjs';
-import {wake} from './delivery.mjs';
+import {wake,requireDelivery} from './delivery.mjs';
 import {emergencyCategories} from './intelligence.mjs';
 import {alertSeverities} from '../public/notification-policy.mjs';
 export async function accountWrites(db,u,writes,deleting=false){
@@ -112,15 +112,18 @@ export async function accountAction(req,env,u,path,o,ctx){
   await throttleBucket(db,'reauth|'+u.id,20);
   demand(await password(env,o.currentPassword||'',u.password),403,'Re-enter your password.');
   if(path==='delete-account'){demand(o.confirm==='DELETE',400,'Type DELETE to confirm.');
-   await accountWrites(db,u,[st(db,"UPDATE accounts SET name='Deleted user',email=?,phone=?,password='',document_enc=NULL,totp_enc=NULL,avatar=NULL,preferences='{}',status='deleted' WHERE id=?",u.id+'@deleted.invalid',u.id,u.id),...['sessions','challenges','public_keys','notifications','avatars','alert_locations'].map(tab=>st(db,'DELETE FROM '+tab+' WHERE account=?',u.id)),st(db,'DELETE FROM contacts WHERE owner=?',u.id),st(db,'DELETE FROM location_shares WHERE owner=?',u.id),st(db,'DELETE FROM web_challenges WHERE account=?',u.id),st(db,'UPDATE assignments SET lat=NULL,lon=NULL,accuracy=NULL,seen=NULL WHERE responder=?',u.id),audit(db,u,'account_delete',u.id)],true);return reply({deleted:true},200,{'Set-Cookie':'helper_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure'});}
+   await accountWrites(db,u,[st(db,"UPDATE accounts SET name='Deleted user',email=?,phone=?,password='',document_enc=NULL,totp_enc=NULL,avatar=NULL,preferences='{}',status='deleted' WHERE id=?",u.id+'@deleted.invalid',u.id,u.id),...['sessions','challenges','public_keys','notifications','avatars','alert_locations'].map(tab=>st(db,'DELETE FROM '+tab+' WHERE account=?',u.id)),st(db,'DELETE FROM contacts WHERE owner=?',u.id),st(db,'DELETE FROM location_shares WHERE owner=?',u.id),st(db,'DELETE FROM web_challenges WHERE account=?',u.id),st(db,'UPDATE assignments SET lat=NULL,lon=NULL,accuracy=NULL,seen=NULL WHERE responder=?',u.id),audit(db,u,'account_delete',u.id)],true);return reply({deleted:true},200,{'Set-Cookie':clearSession(env)});}
   if(path==='mfa'){
    const method=choice(o.method,['email','sms','totp'],'method');
+   if(method!=='totp')requireDelivery(env,method);
    if(method==='totp'&&!o.code){const secret=totpSecret();await accountWrites(db,u,[st(db,"INSERT OR REPLACE INTO challenges(id,account,purpose,digest,expires) VALUES(?,?, 'enroll-totp',?,?)",uid(),u.id,await seal(env,secret),t+600000)]);return reply({secret,uri:'otpauth://totp/HELPER:'+encodeURIComponent(u.email)+'?secret='+secret+'&issuer=HELPER'});}
    let encrypted=null;if(method==='totp'){const item=await one(db,"SELECT * FROM challenges WHERE account=? AND purpose='enroll-totp' AND expires>? AND tries<5",u.id,t);demand(item,400,'Start enrollment again.');await run(db,'UPDATE challenges SET tries=tries+1 WHERE id=?',item.id);encrypted=item.digest;demand(await totpCode(await open(env,encrypted))===o.code,400,'Incorrect authenticator code.');}
    await accountWrites(db,u,[st(db,'UPDATE accounts SET mfa=?,totp_enc=? WHERE id=?',method,encrypted,u.id),st(db,"DELETE FROM challenges WHERE account=? AND (purpose='enroll-totp' OR purpose LIKE 'login:%')",u.id),st(db,'DELETE FROM web_challenges WHERE account=?',u.id),audit(db,u,'mfa_change',u.id)]);return reply({method});
   }
   const nextName=o.name?str(o,'name',2,100):u.name,nextEmail=o.email?email(o.email):u.email,nextPhone=o.phone?phone(o.phone):u.phone;
   const ec=nextEmail!==u.email,pc=nextPhone!==u.phone,pw=o.password?await password(env,o.password):u.password;
+  if(ec)requireDelivery(env,'email');
+  if(pc)requireDelivery(env,'sms');
   const credentialsChanged=ec||pc||!!o.password;
   const invalidations=credentialsChanged?[st(db,'UPDATE sessions SET revoked=1 WHERE account=?',u.id),
    st(db,'DELETE FROM challenges WHERE account=?',u.id),st(db,'DELETE FROM web_challenges WHERE account=?',u.id)]:[];

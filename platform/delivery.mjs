@@ -55,6 +55,11 @@ function twilioConfig(env){
 export function smsCapability(env){
  return env.DEV_DELIVERY?'development':twilioConfig(env)?'configured':'unconfigured';
 }
+export function requireDelivery(env,...channels){
+ if(!env.HOSTED_RUNTIME)return;
+ const capabilities={email:emailCapability,sms:smsCapability};
+ demand(channels.every(channel=>capabilities[channel](env)==='configured'),503,'The required contact verification channel is unavailable.');
+}
 async function sendSms(env,row,to,text){
  const config=twilioConfig(env);
  if(!config)return {state:'unconfigured'};
@@ -79,7 +84,7 @@ async function sendWithExistingAdapter(env,channel,to,text){
   if(env.DEV_DELIVERY) return env.DEV_DELIVERY.send(channel,to,text);
   let response;
   if(channel==='push'&&env.FCM_PROJECT&&env.FCM_ACCESS_TOKEN){
-    response=await fetch('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(env.FCM_PROJECT)+'/messages:send',{method:'POST',headers:{Authorization:'Bearer '+env.FCM_ACCESS_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({message:{token:to,notification:{title:'HELPER',body:text}}})});
+    response=await fetch('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(env.FCM_PROJECT)+'/messages:send',{method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+env.FCM_ACCESS_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({message:{token:to,notification:{title:'HELPER',body:text}}})});
   }else return 'unconfigured';
   if(!response.ok) throw Error('Provider rejected the request');return 'accepted';
 }
@@ -87,7 +92,8 @@ export async function drain(env){
   const t=now();
   await run(env.DB,"UPDATE delivery SET state='unconfirmed',lease=NULL WHERE channel='sms' AND next_try<=? AND (state='sms_sending' OR (state='sending' AND ?=1))",t,+!env.DEV_DELIVERY);
   await run(env.DB,"UPDATE delivery SET state='failed',lease=NULL WHERE channel IN ('email','sms') AND valid_until<=? AND state IN ('queued','retry','unconfigured','sending') AND (state<>'sending' OR next_try<=?)",t,t);
-  const rows=await all(env.DB,"SELECT * FROM delivery WHERE state IN ('queued','retry','unconfigured','sending') AND next_try<=? AND valid_until>? ORDER BY created LIMIT 30",t,t);
+  const priority=env.HOSTED_RUNTIME?'(valid_until-created<=900000) DESC,':'';
+  const rows=await all(env.DB,"SELECT * FROM delivery WHERE state IN ('queued','retry','unconfigured','sending') AND next_try<=? AND valid_until>? ORDER BY "+priority+"created,id LIMIT ?",t,t,env.HOSTED_RUNTIME?5:30);
   await Promise.all(rows.map(async row=>{
     const lease=uid(),isEmail=row.channel==='email',isSms=row.channel==='sms';
     const providerSms=isSms&&!env.DEV_DELIVERY;
@@ -120,7 +126,7 @@ export async function drain(env){
     }else await finish.run();
   }));
 }
-export function wake(env,ctx){if(ctx?.waitUntil)ctx.waitUntil(drain(env).catch(()=>{}));}
+export function wake(env,ctx){if(ctx?.waitUntil&&!env.HOSTED_RUNTIME)ctx.waitUntil(drain(env).catch(()=>{}));}
 export const notice=(db,user,report,kind,text)=>st(db,'INSERT INTO notifications(account,report,kind,body,created) VALUES(?,?,?,?,?)',user,report,kind,text,now());
 async function channelWrites(env,u,text){
   const p=prefs(u),writes=[];

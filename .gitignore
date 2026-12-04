@@ -12,3 +12,5 @@ backups/
 *.jsonl
 bootstrap-*.sql
 .helper-local.*/
+wrangler.production.jsonc
+wrangler.staging.jsonc

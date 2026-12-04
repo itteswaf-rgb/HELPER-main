@@ -55,6 +55,9 @@ export async function password(env,value,stored){
 }
 export const credentialFilter="id=? AND status='active' AND locked_until<=? AND password=? AND email=? AND phone=? AND mfa=? AND totp_enc IS ? AND role=? AND department IS ?";
 export const credentials=(user,t=now())=>[user.id,t,user.password,user.email,user.phone,user.mfa,user.totp_enc,user.role,user.department];
+const sessionName=env=>env.HOSTED_RUNTIME?'__Host-helper_session':'helper_session';
+const sessionAttributes='; Path=/; HttpOnly; SameSite=Strict; Secure';
+export const clearSession=env=>sessionName(env)+'='+sessionAttributes+'; Max-Age=0';
 export async function issueSession(env,user,device,remember,guardCredentials=false){
   const id=uid(), t=now(), expires=t+(remember?30:0.5)*86400000;
   const header=b64(enc.encode(JSON.stringify({alg:'HS256',typ:'JWT'})));
@@ -66,10 +69,11 @@ export async function issueSession(env,user,device,remember,guardCredentials=fal
     const created=await run(env.DB,sql+' SELECT ?,?,?,?,? FROM accounts WHERE '+credentialFilter,...values,...credentials(user,t));
     demand(created.meta.changes,401,'Account security settings changed. Sign in again.');
   }else await run(env.DB,sql+' VALUES(?,?,?,?,?)',...values);
-  return {cookie:'helper_session='+token+'; Path=/; HttpOnly; SameSite=Strict; Secure'+(remember?'; Max-Age=2592000':''),id};
+  return {cookie:sessionName(env)+'='+token+sessionAttributes+(remember?'; Max-Age=2592000':''),id};
 }
 export async function actor(req,env,optional=false){
-  const token=(req.headers.get('Cookie')||'').match(/(?:^|;\s*)helper_session=([A-Za-z0-9_.-]+)/)?.[1];
+  const prefix=sessionName(env)+'=';
+  const token=(req.headers.get('Cookie')||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(prefix))?.slice(prefix.length);
   if(!token&&optional)return null;
   requireAccountSecret(env);
   let payload;

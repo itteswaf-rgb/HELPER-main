@@ -1,0 +1,9 @@
+**/.*
+**/node_modules
+**/*.key
+**/*.pem
+**/*.pfx
+**/*.sql
+**/*.sqlite*
+**/*.jsonl
+**/*.map
