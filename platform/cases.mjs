@@ -1,6 +1,7 @@
 import {Problem,demand,str,choice,coord,uid,now,one,all,st,run,reply,allowed,need,central,audit,prefs,readBytes,digest,mac,throttleBucket} from './core.mjs';
 import {dispatchIncident,wake,notice,outward} from './delivery.mjs';
-import {offerAssignment,caseOperations,requestHandover,commit,participantGuard} from './responder-operations.mjs';
+import {offerAssignment,caseOperations,requestHandover,commit} from './responder-operations.mjs';
+import {evidenceLimit,mediaType} from './media.mjs';
 import {validMapPoint} from '../public/case-routes.mjs';
 import {assess,emergencyCategories,routing,reviewThreshold} from './intelligence.mjs';
 const stages=['Pending','In Progress','Responders Dispatched','Help on the Way','Resolved','False / Needs Review'];
@@ -68,10 +69,21 @@ export async function createCase(req,env,u,o,ctx){
 const history=(db,u,id,kind,msg)=>st(db,'INSERT INTO case_history(report,actor,kind,body,created) VALUES(?,?,?,?,?)',id,u.id,kind,msg,now());
 export async function caseAction(req,env,u,id,action,o,ctx){
  const db=env.DB,{c,staff,owner}=await access(env,u,id),t=now();const privateCase=staff||owner;
- // A handover can finish between the access read and the write. Check membership inside that same transaction.
+ // Permissions or assignment may change while processing a write or storing a file.
  async function participantBatch(writes){
-  if(u.role!=='responder'||(owner&&action!=='status'))return db.batch(writes);
-  return (await commit(db,[participantGuard(db,id,u.id),...writes])).slice(1);
+  const responder=u.role==='responder',permission=responder?'case_assigned':'case_queue';
+  const guard=st(db,`INSERT INTO operations_precondition(satisfied) SELECT EXISTS(
+    SELECT 1 FROM accounts a JOIN sessions s ON s.account=a.id JOIN incident_cases c ON c.report_id=?
+    WHERE a.id=? AND a.status='active' AND a.role=? AND a.department IS ?
+    AND s.id=? AND s.revoked=0 AND s.expires>?
+    AND ((? AND c.owner=a.id) OR (? AND
+     (a.role='super_admin' OR NOT EXISTS(SELECT 1 FROM role_rules WHERE role=a.role AND enabled=0 AND
+      (permission=? OR (? AND permission='verify_case'))))
+     AND (? OR (c.department=a.department AND (NOT ? OR EXISTS(
+      SELECT 1 FROM current_case_assignments WHERE report=c.report_id AND responder=a.id)))))))`,
+    id,u.id,u.role,u.department,u.session_id,now(),+!['status','verify'].includes(action),+staff,permission,
+    +(action==='verify'),+central(u),+responder);
+  return (await commit(db,[guard,...writes])).slice(1);
  }
  if(req.method==='GET'&&!action){
   if(!privateCase)return reply({item:nearbyProjection(c),canMessage:false});
@@ -139,7 +151,7 @@ export async function caseAction(req,env,u,id,action,o,ctx){
   if(result!=='valid')writes.push(st(db,'DELETE FROM location_shares WHERE report=?',id));
   if(result==='valid'&&c.visibility==='nearby'&&(c.sos||c.severity==='critical'))writes.push(st(db,"INSERT INTO notifications(account,report,kind,body,created) SELECT id,?,?,?,? FROM accounts WHERE id<>? AND status='active' AND json_extract(preferences,'$.area')=? COLLATE NOCASE AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.account=accounts.id AND n.report=? AND n.kind IN ('sos','nearby'))",id,c.sos?'sos':'nearby',c.category+' alert in '+c.area,t,c.owner,c.area,id));
   const alerting=result==='valid'&&c.visibility==='nearby'&&(c.sos||c.severity==='critical');const outside=alerting?await all(db,"SELECT * FROM accounts WHERE id<>? AND status='active' AND json_extract(preferences,'$.area')=? COLLATE NOCASE AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.account=accounts.id AND n.report=? AND n.kind IN ('sos','nearby'))",c.owner,c.area,id):[];
-  await db.batch(writes);await outward(env,outside,(c.sos?'SOS':'Critical')+' alert: '+c.category+' in '+c.area+'.');wake(env,ctx);return reply({review:result});
+  await participantBatch(writes);await outward(env,outside,(c.sos?'SOS':'Critical')+' alert: '+c.category+' in '+c.area+'.');wake(env,ctx);return reply({review:result});
  }
  if(action==='assign'){demand(staff,403,'Staff access required.');return offerAssignment(db,u,c,o);}
  if(action==='handover'){demand(staff,403,'Staff access required.');return requestHandover(db,u,c,o);}
@@ -158,16 +170,10 @@ export async function caseAction(req,env,u,id,action,o,ctx){
  }
  if(action==='evidence'&&req.method==='POST'){
   demand(env.EVIDENCE,503,'Private media storage is unavailable.');await throttleBucket(db,'evidence|'+u.id,20);
-  const bytes=await readBytes(req,8*1024*1024);const mime=mediaType(bytes);demand(mime,415,'Upload a JPEG, PNG, MP4 or WebM file.');
+  const bytes=await readBytes(req,evidenceLimit);const mime=mediaType(bytes);demand(mime,415,'Upload a structurally valid JPEG, PNG, MP4 or WebM file.');
   const key=uid(), hash=await digest(bytes);await env.EVIDENCE.put(key,bytes,{httpMetadata:{contentType:mime}});
   try{await participantBatch([st(db,'INSERT INTO evidence VALUES(?,?,?,?,?,?,?)',key,id,u.id,mime,bytes.length,hash,t),history(db,u,id,'evidence','Evidence attached')]);}catch(e){await env.EVIDENCE.delete(key);throw e;}return reply({id:key,mime},201);
  }
  throw new Problem(404,'Case operation unavailable.');
 }
 function participantNotices(db,c,u,kind,text){return [st(db,'INSERT INTO notifications(account,report,kind,body,created) SELECT id,?,?,?,? FROM accounts WHERE id<>? AND status=\'active\' AND (id=? OR id IN (SELECT responder FROM current_case_assignments WHERE report=? AND accounts.role=\'responder\' AND accounts.department=? AND NOT EXISTS (SELECT 1 FROM role_rules WHERE role=accounts.role AND permission=\'case_assigned\' AND enabled=0)) OR (department=? AND role IN (\'supervisor\',\'agency_admin\') AND NOT EXISTS (SELECT 1 FROM role_rules WHERE role=accounts.role AND permission=\'case_queue\' AND enabled=0)))',c.id,kind,text,now(),u.id,c.owner,c.id,c.department,c.department)];}
-export function mediaType(a){const eq=(i,b)=>b.every((v,k)=>a[i+k]===v);
- if(a.length>24&&eq(0,[137,80,78,71,13,10,26,10])&&eq(12,[73,72,68,82]))return 'image/png';
- if(a.length>12&&eq(0,[255,216,255])&&eq(a.length-2,[255,217]))return 'image/jpeg';
- if(a.length>16&&eq(4,[102,116,121,112]))return 'video/mp4';
- if(a.length>32&&eq(0,[26,69,223,163])&&new TextDecoder().decode(a.slice(0,120)).includes('webm'))return 'video/webm';return null;
-}

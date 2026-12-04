@@ -1,7 +1,7 @@
 import {Problem,demand,str,choice,uid,now,one,all,st,run,reply,open,need,central,perms,audit,throttleBucket} from './core.mjs';
 import {activate,createAccount,challenge} from './auth.mjs';
 import {enqueue,wake,notice,outward} from './delivery.mjs';
-import {classify,training} from './intelligence.mjs';
+import {classify,departmentTraining} from './intelligence.mjs';
 import {essentialAlert} from '../public/notification-policy.mjs';
 import {areaCentroid} from './extras.mjs';
 const privileged=['super_admin','system_admin','agency_admin','supervisor'];
@@ -60,7 +60,18 @@ export async function staffRoute(env,req,u,path,o,ctx){
   const memory=globalThis.process?.memoryUsage?.().rss??null;
   return reply({delivery,pendingCaseJobs:jobs.n,lastMaintenance:last?Number(last.value):null,queryMs:now()-started,uptimeSeconds:globalThis.process?.uptime?Math.floor(process.uptime()):null,memoryBytes:memory,adapters:{delivery:env.DEV_DELIVERY?'development (nothing leaves this computer)':'provider configuration',captcha:env.DEV_CAPTCHA?'development':env.TURNSTILE_SECRET?'configured':'unconfigured',identity:env.IDENTITY_API_URL?'configured':'unconfigured',dispatch:'not connected to emergency services'}});
  }
- if(path==='teams'){await need(db,u,'dispatch');if(req.method==='GET')return reply(await all(db,'SELECT * FROM teams WHERE ? OR department=?',+central(u),u.department));const dept=central(u)?str(o,'department'):u.department,id=o.id||uid();const existing=await one(db,'SELECT department FROM teams WHERE id=?',id);demand(!existing||existing.department===dept,403,'Team unavailable.');await db.batch([st(db,'INSERT INTO teams VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,available=excluded.available',id,dept,str(o,'name',2,100),o.available===false?0:1),audit(db,u,'team_edit',id)]);return reply({id});}
+ if(path==='teams'){
+  await need(db,u,'dispatch');
+  if(req.method==='GET')return reply(await all(db,'SELECT * FROM teams WHERE ? OR department=?',+central(u),u.department));
+  const dept=central(u)?str(o,'department'):u.department,id=o.id?str(o,'id'):uid();
+  demand(dept,403,'Team unavailable.');
+  const name=str(o,'name',2,100);
+  const [updated]=await db.batch([
+   st(db,'INSERT INTO teams VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,available=excluded.available WHERE teams.department=excluded.department',id,dept,name,o.available===false?0:1),
+   st(db,"INSERT INTO audit(actor,action,target,note,created) SELECT ?,'team_edit',id,'',? FROM teams WHERE id=? AND department=?",u.id,t,id,dept)
+  ]);
+  demand(updated.meta.changes,403,'Team unavailable.');return reply({id});
+ }
  if(path==='config'){
   await need(db,u,'config');if(req.method==='GET')return reply({settings:await all(db,'SELECT * FROM platform_config'),departments:await all(db,'SELECT * FROM departments'),rules:await all(db,'SELECT * FROM role_rules')});
   if(o.permission){await need(db,u,'grant');demand(typeof o.role==='string'&&Object.hasOwn(perms,o.role)&&perms[o.role].includes(o.permission)&&o.role!=='super_admin'&&typeof o.enabled==='boolean',400,'Invalid role permission.');await db.batch([st(db,'INSERT OR REPLACE INTO role_rules VALUES(?,?,?)',o.role,o.permission,o.enabled?1:0),audit(db,u,'permission',o.role,o.permission)]);}
@@ -77,7 +88,7 @@ export async function staffRoute(env,req,u,path,o,ctx){
   const areas=await all(db,'SELECT r.area,count(*) AS total,'+areaCentroid+base+' AND c.verified=1 GROUP BY r.area COLLATE NOCASE HAVING count(*)>=5 ORDER BY total DESC,r.area COLLATE NOCASE LIMIT 30',...args);
   const response=await one(db,'SELECT avg(first_assignment-c.created) AS mean_ms,count(first_assignment) AS dispatched FROM incident_cases c LEFT JOIN (SELECT report,min(created) AS first_assignment FROM assignments GROUP BY report) a ON a.report=c.report_id WHERE '+where,...args);
   const flags=await all(db,'SELECT c.report_id AS id,a.flags,a.suggested,a.model FROM analysis a JOIN incident_cases c ON c.report_id=a.report WHERE '+where+" AND c.verified=0 AND a.flags<>'[]' ORDER BY c.changed DESC LIMIT 50",...args);
-  const examples=await training(db);const test=examples.length>=30?examples.slice(0,Math.floor(examples.length/5)):[];const train=examples.slice(test.length);const hits=test.filter(x=>classify(x.details,train).category===x.category).length;
+  const examples=await departmentTraining(db,u.department,central(u));const test=examples.length>=30?examples.slice(0,Math.floor(examples.length/5)):[];const train=examples.slice(test.length);const hits=test.filter(x=>classify(x.details,train).category===x.category).length;
   const health=await one(db,'SELECT count(*) AS pending_delivery FROM delivery WHERE state IN (\'queued\',\'retry\',\'unconfigured\')');
   return reply({counts,trends,areas,response,flags,model:{evaluated:test.length,accuracy:test.length?hits/test.length:null},health:central(u)?health:null});
  }

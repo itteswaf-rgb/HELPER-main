@@ -1,10 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import worker from '../worker.mjs';
-import {openDatabase} from '../tools/local-db.mjs';
-import {issueSession,password} from '../platform/core.mjs';
+import {openDatabase,root} from '../tools/local-db.mjs';
+import {issueSession,password,seal,open} from '../platform/core.mjs';
 import {drain} from '../platform/delivery.mjs';
 import {maintenance} from '../platform/api.mjs';
+import {backup,restore,verify} from '../tools/backup.mjs';
+import {localEvidence,staticAssets} from '../tools/local-storage.mjs';
+import {evidenceLimit} from '../platform/media.mjs';
+import {png,mp4,webm} from './media-fixtures.mjs';
 
 const origin='https://helper.test',pw='Disposable fixture password 27';
 const report={title:'Security fixture incident',details:'Smoke near the synthetic bus stop.',
@@ -174,4 +183,154 @@ test('push routing token stays available to server delivery but is omitted from 
  const exported=await expect(api('export',{currentPassword:pw},citizen));
  for(const result of [updated,me,exported])assert.ok(!JSON.stringify(result).includes(token));
  assert.equal(JSON.parse(db.prepare('SELECT preferences FROM accounts WHERE id=?').get(citizen.id).preferences).pushToken,token);
+});
+
+test('private narratives affect only their owner’s suggestions and the authorized department evaluation',async t=>{
+ const {db,user,api}=fixture(t),owner=await user(),other=await user(),fire=await user('supervisor','fire'),police=await user('supervisor','police');
+ for(let i=0;i<40;i++){
+  const id='h-private-'+i,category=i%2?'Fire':'Accident',details=i%2?'uniquefiresample':'uniquecollisionsample';
+  db.prepare("INSERT INTO reports VALUES(?,? ,?,'Private title','Mirpur','Stop',?,'fixture','fixture','pending',NULL,NULL,'','')")
+   .run(id,id,category,details);
+  db.prepare("INSERT INTO incident_cases(report_id,owner,visibility,anonymous,severity,sos,stage,verified,department,created,changed) VALUES(?,?,'authority',1,'routine',0,'Pending',1,'fire',?,?)")
+   .run(id,owner.id,Date.now(),i);
+ }
+ const probe={details:'uniquefiresample'};
+ const own=await expect(api('assistant',probe,owner));
+ assert.equal(own.category,'Fire');assert.ok(own.confidence>0.5);
+ assert.equal((await expect(api('assistant',probe,other))).basis,'keyword_fallback');
+ const result=await expect(api('cases',{...report,details:'uniquefiresample reported'},other),201);
+ assert.equal((await expect(api('cases/'+result.id,undefined,other))).classification.score,null);
+ assert.equal((await expect(api('staff/analytics',undefined,fire))).model.evaluated,8);
+ assert.equal((await expect(api('staff/analytics',undefined,police))).model.evaluated,0);
+});
+
+test('competing department staff cannot overwrite each other’s team rows',async t=>{
+ const {db,user,api}=fixture(t),fire=await user('supervisor','fire'),police=await user('supervisor','police');
+ const result=await Promise.all([api('staff/teams',{id:'shared-reference',name:'Fire label'},fire),
+  api('staff/teams',{id:'shared-reference',name:'Police label'},police)]);
+ assert.deepEqual(result.map(item=>item.status).sort(),[200,403]);
+ const team=db.prepare("SELECT name,department FROM teams WHERE id='shared-reference'").get();
+ assert.deepEqual({...team},result[0].ok?{name:'Fire label',department:'fire'}:{name:'Police label',department:'police'});
+ assert.equal(db.prepare("SELECT count(*) AS n FROM audit WHERE action='team_edit' AND target='shared-reference'").get().n,1);
+});
+
+test('evidence rejects truncated containers and oversized uploads and rechecks access before commit and download',async t=>{
+ const {db,env,user,api}=fixture(t),owner=await user(),fire=await user('supervisor','fire'),police=await user('supervisor','police');
+ const store=new Map();
+ env.EVIDENCE={async put(id,bytes){store.set(id,bytes);},async delete(id){store.delete(id);},
+  async get(id){const bytes=store.get(id);return bytes&&{size:bytes.length,arrayBuffer:async()=>bytes.buffer};}};
+ const {id}=await expect(api('cases',report,owner),201);
+ const upload=(bytes,by=owner)=>api('cases/'+id+'/evidence',undefined,by,{raw:bytes,headers:{'Content-Type':'application/octet-stream'}});
+ for(const bytes of [png.subarray(0,-12),mp4.subarray(0,-2),webm.subarray(0,-1),Buffer.from('ffd8ff'+'00'.repeat(32)+'ffd9','hex')])
+  await expect(upload(bytes),415);
+ await expect(upload(Buffer.alloc(evidenceLimit+1)),413);
+ await expect(upload(png,police),404);
+ assert.equal(store.size,0);
+ const valid=[];
+ for(const [bytes,mime] of [[png,'image/png'],[mp4,'video/mp4'],[webm,'video/webm']]){
+  const saved=await expect(upload(bytes),201);assert.equal(saved.mime,mime);valid.push(saved);
+  const download=await api('evidence/'+saved.id,undefined,fire);
+  assert.equal(download.status,200);assert.equal(download.headers.get('Content-Disposition'),'attachment');
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()),bytes);
+ }
+ const file=valid[0].id;
+ await expect(api('evidence/'+file,undefined,police),404);
+ await expect(api('evidence/%2e%2e%2fsecret',undefined,owner),404);
+ env.EVIDENCE.get=async()=>({size:png.length+1,arrayBuffer:async()=>{throw Error('Oversize should not be read');}});
+ await expect(api('evidence/'+file,undefined,owner),502);
+ env.EVIDENCE.get=async()=>({size:png.length,arrayBuffer:async()=>new Uint8Array(png.length).buffer});
+ await expect(api('evidence/'+file,undefined,owner),502);
+ const setPermission=enabled=>db.prepare("INSERT OR REPLACE INTO role_rules VALUES('supervisor','case_queue',?)").run(enabled);
+ env.EVIDENCE.get=async()=>{setPermission(0);return {size:png.length,arrayBuffer:async()=>store.get(file).buffer};};
+ await expect(api('evidence/'+file,undefined,fire),404);
+ setPermission(1);
+ env.EVIDENCE.put=async(id,bytes)=>{store.set(id,bytes);setPermission(0);};
+ await expect(upload(png,fire),409);
+ assert.equal(store.size,3);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM evidence').get().n,3);
+});
+
+test('deletion preserves one active administrator and cleanup only removes eligible data',async t=>{
+ const {db,env,api,user}=fixture(t),a=await user('super_admin'),b=await user('super_admin'),one=await user(),two=await user();
+ const results=await Promise.all([a,b].map(admin=>api('delete-account',{confirm:'DELETE',currentPassword:pw},admin)));
+ assert.deepEqual(results.map(result=>result.status).sort(),[200,409]);
+ assert.equal(db.prepare("SELECT count(*) AS n FROM accounts WHERE status='active' AND role='super_admin'").get().n,1);
+ const c1=await expect(api('cases',report,one),201),c2=await expect(api('cases',report,two),201);
+ const setShare=db.prepare('INSERT INTO location_shares VALUES(?,?,23.4,90.4,10,?)');
+ const responder=await user('responder','fire'),now=Date.now(),day=86400000;
+ setShare.run(c1.id,one.id,now-1);setShare.run(c2.id,two.id,now+600000);
+ const setAlert=db.prepare('INSERT INTO alert_locations VALUES(?,23.4,90.4,?)');
+ setAlert.run(one.id,now-day-1);setAlert.run(two.id,now);
+ const assignment=db.prepare('INSERT INTO assignments(report,responder,assigned_by,created,lat,lon,accuracy,seen) VALUES(?,?,?,?,23.5,90.5,5,?)');
+ assignment.run(c1.id,responder.id,one.id,now-200000,now-120001);
+ assignment.run(c2.id,responder.id,two.id,now-200000,now);
+ const notice=db.prepare("INSERT INTO notifications(account,kind,body,created,seen) VALUES(?,'case',?,?,?)");
+ notice.run(one.id,'old seen',now-31*day,1);notice.run(two.id,'old unread',now-31*day,0);notice.run(two.id,'recent seen',now,1);
+ db.exec("INSERT OR REPLACE INTO platform_config VALUES('retention_days','-1'),('inactive_days','-1')");
+ await maintenance(env);
+ assert.equal(db.prepare("SELECT count(*) AS n FROM notifications WHERE seen=1").get().n,2);
+ assert.equal(db.prepare("SELECT status FROM accounts WHERE id=?").get(two.id).status,'active');
+ assert.deepEqual(db.prepare('SELECT owner FROM location_shares').all().map(row=>row.owner),[two.id]);
+ assert.deepEqual(db.prepare('SELECT account FROM alert_locations').all().map(row=>row.account),[two.id]);
+ const assignmentFix=db.prepare('SELECT lat,lon,accuracy,seen FROM assignments WHERE report=?');
+ assert.deepEqual({...assignmentFix.get(c1.id)},{lat:null,lon:null,accuracy:null,seen:now-120001});
+ assert.deepEqual({...assignmentFix.get(c2.id)},{lat:23.5,lon:90.5,accuracy:5,seen:now});
+ db.exec("UPDATE platform_config SET value='30' WHERE name='retention_days'");
+ await maintenance(env);
+ assert.deepEqual(db.prepare("SELECT body FROM notifications WHERE body LIKE 'old %' OR body='recent seen' ORDER BY id").all().map(row=>row.body),['old unread','recent seen']);
+ await expect(api('delete-account',{confirm:'DELETE',currentPassword:pw},one));
+ assert.equal(db.prepare("SELECT status FROM accounts WHERE id=?").get(one.id).status,'deleted');
+ assert.equal(db.prepare('SELECT owner FROM location_shares').get().owner,two.id);
+ assert.equal(db.prepare('SELECT count(*) AS n FROM incident_cases').get().n,2);
+});
+
+test('local storage and snapshots reject external paths while restoring the original encryption key',async t=>{
+ const folder=fs.mkdtempSync(path.join(os.tmpdir(),'helper-data-security-'));
+ t.after(()=>fs.rmSync(folder,{recursive:true,force:true}));
+ const data=path.join(folder,'data'),assets=path.join(folder,'public'),other=path.join(folder,'unrelated');
+ for(const dir of [data,assets,other])fs.mkdirSync(dir);
+ fs.writeFileSync(path.join(assets,'index.html'),'Public fixture');
+ fs.writeFileSync(path.join(other,'private.txt'),'Unrelated fixture');
+ fs.symlinkSync(other,path.join(assets,'link'),process.platform==='win32'?'junction':'dir');
+ const files=staticAssets(assets);
+ for(const target of ['/link/private.txt','/%2e%2e%2funrelated%2fprivate.txt','/%QQ','/.secret.txt']){
+  assert.equal((await files.fetch(new Request(origin+target))).status,404);
+ }
+ assert.equal(await (await files.fetch(new Request(origin+'/'))).text(),'Public fixture');
+ const evidence=localEvidence(path.join(data,'evidence'));
+ for(const key of ['../unrelated/private.txt','file:stream','%2fother'])await assert.rejects(evidence.put(key,png),/Invalid evidence key/);
+ await evidence.put('sample',png);await assert.rejects(evidence.put('sample',png),{code:'EEXIST'});
+ await assert.rejects(evidence.delete('../unrelated/private.txt'),/Invalid evidence key/);
+ assert.deepEqual(Buffer.from(await (await evidence.get('sample')).arrayBuffer()),png);
+ const key='standalone disposable snapshot compatibility secret';
+ fs.writeFileSync(path.join(data,'app.key'),key);
+ const database=openDatabase(path.join(data,'helper.sqlite'));database.raw.close();
+ const encrypted=await seal({APP_SECRET:key},'synthetic identity value');
+ const snapshot=backup(data,path.join(folder,'snapshots')),manifest=path.join(snapshot,'manifest.json');
+ const original=fs.readFileSync(manifest,'utf8');
+ const unexpected=createHash('sha256').update('Unrelated fixture').digest('hex');
+ fs.writeFileSync(manifest,JSON.stringify({...JSON.parse(original),'../unrelated/private.txt':unexpected}));
+ assert.throws(()=>restore(snapshot,data),/Invalid snapshot file name/);
+ assert.equal(fs.readFileSync(path.join(other,'private.txt'),'utf8'),'Unrelated fixture');
+ fs.writeFileSync(manifest,original);
+ const copiedEvidence=path.join(snapshot,'evidence'),savedEvidence=path.join(snapshot,'saved-evidence');
+ fs.renameSync(copiedEvidence,savedEvidence);fs.symlinkSync(savedEvidence,copiedEvidence,process.platform==='win32'?'junction':'dir');
+ assert.throws(()=>verify(snapshot),/Invalid snapshot evidence directory/);
+ fs.unlinkSync(copiedEvidence);fs.renameSync(savedEvidence,copiedEvidence);
+ const previous=restore(snapshot,data);
+ assert.ok(fs.existsSync(path.join(previous,'helper.sqlite')));
+ const restored=fs.readFileSync(path.join(data,'app.key'),'utf8');
+ assert.equal(await open({APP_SECRET:restored},encrypted),'synthetic identity value');
+ const populated=openDatabase(path.join(data,'helper.sqlite'));
+ populated.raw.prepare("INSERT INTO accounts(id,name,email,phone,password,document_type,document_enc,created) VALUES('fixture','Fixture','fixture@example.test','fixture','fixture','NID',?,1)").run(encrypted);
+ populated.raw.close();
+ fs.unlinkSync(path.join(data,'app.key'));
+ const run=spawnSync(process.execPath,['--experimental-sqlite','tools/dev.mjs'],{
+  cwd:root,env:{...process.env,HELPER_DEV_DATA:data},encoding:'utf8',timeout:5000
+ });
+ assert.equal(run.status,1,run.stderr);assert.match(run.stderr,/requires its original application key/);
+ assert.equal(fs.existsSync(path.join(data,'app.key')),false);
+ const reopened=openDatabase(path.join(data,'helper.sqlite'));
+ try{assert.equal(reopened.raw.prepare("SELECT document_enc FROM accounts WHERE id='fixture'").get().document_enc,encrypted);}
+ finally{reopened.raw.close();}
 });

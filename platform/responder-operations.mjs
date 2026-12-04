@@ -14,9 +14,6 @@ export async function commit(db,writes){
   throw e;
  }
 }
-export function participantGuard(db,id,person){
- return guard(db,'SELECT 1 FROM current_case_assignments WHERE report=? AND responder=?',id,person);
-}
 function eligibleRecipient(db,person,dept,team){
  return guard(db,"SELECT 1 FROM responder_availability WHERE id=? AND department=? AND "+eligible+
   " AND NOT EXISTS(SELECT 1 FROM role_rules WHERE role='responder' AND permission='case_assigned' AND enabled=0)"+

@@ -1,27 +1,14 @@
 import {demand,one,all,run,st,reply,readBytes,now,uid,need,allowed,central} from './core.mjs';
-import {mediaType} from './cases.mjs';
+import {mediaType} from './media.mjs';
+import {accountWrites} from './accounts.mjs';
 // Counts include landmark-only reports. Both means must use the same set of valid pins.
 const validPin='r.lat BETWEEN -90 AND 90 AND r.lon BETWEEN -180 AND 180';
 export const areaCentroid='round(avg(r.lat) FILTER (WHERE '+validPin+'),2) AS lat,round(avg(r.lon) FILTER (WHERE '+validPin+'),2) AS lon';
 
-function completePng(bytes){
- // mediaType has checked the signature and the first chunk's IHDR tag.
- const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
- if(view.getUint32(8)!==13||!view.getUint32(16)||!view.getUint32(20))return false;
- let hasData=false;
- for(let offset=33;offset+12<=bytes.length;){
-  const length=view.getUint32(offset),tag=view.getUint32(offset+4);
-  offset+=12+length;
-  if(offset>bytes.length)return false;
-  if(tag===0x49444154 && length>0)hasData=true; // IDAT
-  if(tag===0x49454e44)return hasData&&length===0&&offset===bytes.length; // IEND
- }
- return false;
-}
 export async function extras(path,req,env,u,o){
  const db=env.DB;
  if(path==='avatar'){if(req.method==='GET'){const a=await one(db,'SELECT content,mime FROM avatars WHERE account=?',u.id);demand(a,404,'No profile picture.');return new Response(new Uint8Array(a.content),{headers:{'Content-Type':a.mime,'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store'}});}
- const bytes=await readBytes(req,128*1024);const mime=mediaType(bytes);demand(mime==='image/jpeg'||(mime==='image/png'&&completePng(bytes)),415,'Choose a complete JPEG or PNG up to 128 KiB.');await db.batch([st(db,'INSERT OR REPLACE INTO avatars VALUES(?,?,?)',u.id,bytes,mime),st(db,"UPDATE accounts SET avatar='/api/v2/avatar' WHERE id=?",u.id)]);return reply({saved:true});}
+ const bytes=await readBytes(req,128*1024);const mime=mediaType(bytes);demand(mime==='image/jpeg'||mime==='image/png',415,'Choose a complete JPEG or PNG up to 128 KiB.');await accountWrites(db,u,[st(db,'INSERT OR REPLACE INTO avatars VALUES(?,?,?)',u.id,bytes,mime),st(db,"UPDATE accounts SET avatar='/api/v2/avatar' WHERE id=?",u.id)]);return reply({saved:true});}
  if(path==='storage')return reply(await one(db,'SELECT (SELECT coalesce(sum(size),0) FROM evidence WHERE actor=?) AS evidenceBytes,(SELECT count(*) FROM messages WHERE sender=?) AS messages,(SELECT count(*) FROM incident_cases WHERE owner=?) AS reports,(SELECT count(*) FROM notifications WHERE account=?) AS notifications',u.id,u.id,u.id,u.id));
  if(path==='storage/clear'){demand(o.target==='read notifications',400,'Unknown storage target.');await run(db,'DELETE FROM notifications WHERE account=? AND seen=1',u.id);return reply({cleared:true});}
  if(path==='risk'){await need(db,u,'analytics');const asOf=now();

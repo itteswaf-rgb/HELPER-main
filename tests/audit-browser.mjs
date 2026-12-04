@@ -20,7 +20,7 @@ before(async()=>{
  await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Fixture server stopped');})]);
  const DB=openDatabase(path.join(data,'helper.sqlite'));db=DB.raw;
  const env={DB,APP_SECRET:fs.readFileSync(path.join(data,'app.key'),'utf8')};
- for(const [id,role,dept] of [['resident','citizen',null],['fire-desk','supervisor','fire'],['police-desk','supervisor','police'],['route-one','responder','fire'],['route-two','responder','fire'],[complaintSubject,'responder','fire'],['board-admin','system_admin',null]]){
+ for(const [id,role,dept] of [['resident','citizen',null],['evidence-owner','citizen',null],['fire-desk','supervisor','fire'],['police-desk','supervisor','police'],['route-one','responder','fire'],['route-two','responder','fire'],[complaintSubject,'responder','fire'],['board-admin','system_admin',null]]){
   db.prepare("INSERT INTO accounts(id,name,email,phone,password,status,role,department,document_type,created) VALUES(?,?,?,?,?,'active',?,?,'fixture',?)")
    .run(id,id,id+'@example.test',id,'fixture',role,dept,Date.now());
   if(role==='responder')db.prepare("UPDATE accounts SET preferences=json_set(preferences,'$.location','report') WHERE id=?").run(id);
@@ -40,6 +40,54 @@ async function visit(page,who,route){
  if(who)await context.addCookies([{url,name:'helper_session',value:tokens[who]}]);
  await page.goto(url+route);
 }
+
+test('private evidence accepts browser-generated media and serves it only to case participants',async t=>{
+ const page=await context.newPage();t.after(()=>page.close());
+ await visit(page,'evidence-owner','/workspace.html#mine');
+ const response=await page.request.post(url+'/api/v2/cases',{data:{title:'Private evidence fixture',category:'Fire',
+  details:'Synthetic photograph of a fixture.',area:'Mirpur',landmark:'Test stop',visibility:'authority'}});
+ assert.equal(response.status(),201);
+ const {id}=await response.json();
+ await page.goto(url+'/workspace.html#case/'+id);
+ const jpeg=Buffer.from(await page.evaluate(()=>{
+  const canvas=document.createElement('canvas');canvas.width=16;canvas.height=16;
+  const context=canvas.getContext('2d');context.fillStyle='red';context.fillRect(0,0,16,16);
+  return canvas.toDataURL('image/jpeg').split(',')[1];
+ }),'base64');
+ const webm=Buffer.from(await page.evaluate(async()=>{
+  const canvas=document.createElement('canvas');canvas.width=64;canvas.height=64;document.body.append(canvas);
+  const context=canvas.getContext('2d'),stream=canvas.captureStream(0),track=stream.getVideoTracks()[0];
+  const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8'}),chunks=[];
+  const complete=new Promise((resolve,reject)=>{
+   recorder.ondataavailable=event=>chunks.push(event.data);
+   recorder.onstop=()=>resolve(new Blob(chunks).arrayBuffer());recorder.onerror=reject;
+  });
+  recorder.start();
+  for(let i=0;i<12;i++){
+   context.fillStyle=i%2?'blue':'red';context.fillRect(0,0,64,64);track.requestFrame();
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+   await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  recorder.stop();
+  const bytes=new Uint8Array(await complete);
+  track.stop();canvas.remove();
+  return btoa(String.fromCharCode(...bytes));
+ }),'base64');
+ const downloads=[];
+ for(const [name,mimeType,buffer] of [['camera.jpg','image/jpeg',jpeg],['clip.webm','video/webm',webm]]){
+  await page.locator('#upload input[type=file]').setInputFiles({name,mimeType,buffer});
+  const uploaded=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/evidence'));
+  await page.locator('#upload button').click();
+  const result=await uploaded;assert.equal(result.status(),201,name+' '+await result.text());
+  const href=await page.getByRole('link',{name:new RegExp('Download '+mimeType)}).getAttribute('href');
+  const authorized=await page.request.get(url+href);
+  assert.equal(authorized.status(),200);assert.equal(authorized.headers()['content-disposition'],'attachment');
+  assert.deepEqual(await authorized.body(),buffer);
+  downloads.push(href);
+ }
+ await visit(page,'police-desk','/workspace.html#staff');
+ for(const href of downloads)assert.equal((await page.request.get(url+href)).status(),404);
+});
 
 test('browser enforces the deployed CSP on the local workspace and rejects unexpected HTTP hosts',async t=>{
  const page=await context.newPage();t.after(()=>page.close());

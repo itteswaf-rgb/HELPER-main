@@ -1,8 +1,22 @@
-import {Problem,demand,str,choice,uid,now,one,all,st,run,reply,seal,open,password,publicUser,prefs,clientPrefs,audit,email,phone,perms,allowed,throttleBucket} from './core.mjs';
+import {Problem,demand,str,choice,uid,now,one,all,st,run,reply,seal,open,password,publicUser,prefs,clientPrefs,audit,email,phone,perms,allowed,throttleBucket,actor} from './core.mjs';
 import {totpSecret,totpCode,challenge} from './auth.mjs';
 import {wake} from './delivery.mjs';
 import {emergencyCategories} from './intelligence.mjs';
 import {alertSeverities} from '../public/notification-policy.mjs';
+export async function accountWrites(db,u,writes,deleting=false){
+ const guard=st(db,`INSERT INTO operations_precondition(satisfied) SELECT EXISTS(
+   SELECT 1 FROM accounts a JOIN sessions s ON s.account=a.id WHERE a.id=? AND a.status='active'
+   AND a.password=? AND a.email=? AND a.phone=? AND s.id=? AND s.revoked=0 AND s.expires>?
+   AND (NOT ? OR a.role<>'super_admin' OR EXISTS(
+    SELECT 1 FROM accounts other WHERE other.role='super_admin' AND other.status='active' AND other.id<>a.id)))`,
+   u.id,u.password,u.email,u.phone,u.session_id,now(),+deleting);
+ try{return (await db.batch([guard,...writes])).slice(1);}
+ catch(error){
+  if([error,error.cause].some(e=>String(e).includes('HELPER_OPERATIONS_CONFLICT')))
+   throw new Problem(409,deleting?'Account state changed or this is the last active super administrator.':'Account state changed. Sign in again.');
+  throw error;
+ }
+}
 async function visibleNotifications(db,u,{after=0,before=Number.MAX_SAFE_INTEGER,ascending=false,limit=100}={}){
  const queue=await allowed(db,u,'case_queue'),assigned=await allowed(db,u,'case_assigned');
  const rows=await all(db,`SELECT n.id,n.report,n.kind,n.body,n.created,n.seen,r.category,i.severity,i.sos,
@@ -57,7 +71,7 @@ export async function accountAction(req,env,u,path,o,ctx){
    writes.push(st(db,'DELETE FROM location_shares WHERE owner=? AND '+disabled,u.id,u.id),
     st(db,'UPDATE assignments SET lat=NULL,lon=NULL,accuracy=NULL,seen=NULL WHERE responder=? AND '+disabled,u.id,u.id));
   }
-  const [saved]=await db.batch(writes);
+  const [saved]=await accountWrites(db,u,writes);
   demand(saved.meta.changes,409,'Preferences changed. Reload settings and try again.');
   return reply({preferences:clientPrefs(p)});
  }
@@ -65,7 +79,15 @@ export async function accountAction(req,env,u,path,o,ctx){
   if(req.method==='GET')return reply(await all(db,'SELECT id,name,phone,trusted FROM contacts WHERE owner=? ORDER BY name',u.id));
   if(o.remove){await run(db,'DELETE FROM contacts WHERE id=? AND owner=?',str(o,'id'),u.id);return reply({removed:true});}
   demand(o.trusted===undefined||typeof o.trusted==='boolean',400,'Invalid trusted contact setting.');
-  const values=[str(o,'name',2,100),phone(o.phone),o.trusted?1:0];if(o.id){const r=await run(db,'UPDATE contacts SET name=?,phone=?,trusted=? WHERE id=? AND owner=?',...values,str(o,'id'),u.id);demand(r.meta.changes,404,'Contact unavailable.');}else{demand((await one(db,'SELECT count(*) AS n FROM contacts WHERE owner=?',u.id)).n<20,409,'Contact limit reached.');await run(db,'INSERT INTO contacts(id,owner,name,phone,trusted) VALUES(?,?,?,?,?)',uid(),u.id,...values);}return reply({saved:true});
+  const values=[str(o,'name',2,100),phone(o.phone),o.trusted?1:0];
+  if(o.id){
+   const [saved]=await accountWrites(db,u,[st(db,'UPDATE contacts SET name=?,phone=?,trusted=? WHERE id=? AND owner=?',...values,str(o,'id'),u.id)]);
+   demand(saved.meta.changes,404,'Contact unavailable.');
+  }else{
+   const [saved]=await accountWrites(db,u,[st(db,'INSERT INTO contacts(id,owner,name,phone,trusted) SELECT ?,?,?,?,? WHERE (SELECT count(*) FROM contacts WHERE owner=?)<20',uid(),u.id,...values,u.id)]);
+   demand(saved.meta.changes,409,'Contact limit reached.');
+  }
+  return reply({saved:true});
  }
  if(path==='notifications'){
   if(req.method==='GET'){
@@ -83,26 +105,26 @@ export async function accountAction(req,env,u,path,o,ctx){
  }
  if(path==='export'){
   await throttleBucket(db,'reauth|'+u.id,20);
-  demand(await password(env,o.currentPassword||'',u.password),403,'Re-enter your password.');return reply(await exportData(db,u));
+  demand(await password(env,o.currentPassword||'',u.password),403,'Re-enter your password.');
+  const data=await exportData(db,u);await actor(req,env);return reply(data);
  }
  if(path==='profile'||path==='mfa'||path==='delete-account'){
   await throttleBucket(db,'reauth|'+u.id,20);
   demand(await password(env,o.currentPassword||'',u.password),403,'Re-enter your password.');
   if(path==='delete-account'){demand(o.confirm==='DELETE',400,'Type DELETE to confirm.');
-   if(u.role==='super_admin')demand((await one(db,"SELECT count(*) AS n FROM accounts WHERE role='super_admin' AND status='active' AND id<>?",u.id)).n>0,409,'Create another active super administrator before deleting this account.');
-   await db.batch([st(db,"UPDATE accounts SET name='Deleted user',email=?,phone=?,password='',document_enc=NULL,totp_enc=NULL,avatar=NULL,preferences='{}',status='deleted' WHERE id=?",u.id+'@deleted.invalid',u.id,u.id),...['sessions','challenges','public_keys','notifications','avatars','alert_locations'].map(tab=>st(db,'DELETE FROM '+tab+' WHERE account=?',u.id)),st(db,'DELETE FROM contacts WHERE owner=?',u.id),st(db,'DELETE FROM location_shares WHERE owner=?',u.id),st(db,'DELETE FROM web_challenges WHERE account=?',u.id),st(db,'UPDATE assignments SET lat=NULL,lon=NULL,accuracy=NULL,seen=NULL WHERE responder=?',u.id),audit(db,u,'account_delete',u.id)]);return reply({deleted:true},200,{'Set-Cookie':'helper_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure'});}
+   await accountWrites(db,u,[st(db,"UPDATE accounts SET name='Deleted user',email=?,phone=?,password='',document_enc=NULL,totp_enc=NULL,avatar=NULL,preferences='{}',status='deleted' WHERE id=?",u.id+'@deleted.invalid',u.id,u.id),...['sessions','challenges','public_keys','notifications','avatars','alert_locations'].map(tab=>st(db,'DELETE FROM '+tab+' WHERE account=?',u.id)),st(db,'DELETE FROM contacts WHERE owner=?',u.id),st(db,'DELETE FROM location_shares WHERE owner=?',u.id),st(db,'DELETE FROM web_challenges WHERE account=?',u.id),st(db,'UPDATE assignments SET lat=NULL,lon=NULL,accuracy=NULL,seen=NULL WHERE responder=?',u.id),audit(db,u,'account_delete',u.id)],true);return reply({deleted:true},200,{'Set-Cookie':'helper_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure'});}
   if(path==='mfa'){
    const method=choice(o.method,['email','sms','totp'],'method');
-   if(method==='totp'&&!o.code){const secret=totpSecret();await run(db,"INSERT OR REPLACE INTO challenges(id,account,purpose,digest,expires) VALUES(?,?, 'enroll-totp',?,?)",uid(),u.id,await seal(env,secret),t+600000);return reply({secret,uri:'otpauth://totp/HELPER:'+encodeURIComponent(u.email)+'?secret='+secret+'&issuer=HELPER'});}
+   if(method==='totp'&&!o.code){const secret=totpSecret();await accountWrites(db,u,[st(db,"INSERT OR REPLACE INTO challenges(id,account,purpose,digest,expires) VALUES(?,?, 'enroll-totp',?,?)",uid(),u.id,await seal(env,secret),t+600000)]);return reply({secret,uri:'otpauth://totp/HELPER:'+encodeURIComponent(u.email)+'?secret='+secret+'&issuer=HELPER'});}
    let encrypted=null;if(method==='totp'){const item=await one(db,"SELECT * FROM challenges WHERE account=? AND purpose='enroll-totp' AND expires>? AND tries<5",u.id,t);demand(item,400,'Start enrollment again.');await run(db,'UPDATE challenges SET tries=tries+1 WHERE id=?',item.id);encrypted=item.digest;demand(await totpCode(await open(env,encrypted))===o.code,400,'Incorrect authenticator code.');}
-   await db.batch([st(db,'UPDATE accounts SET mfa=?,totp_enc=? WHERE id=?',method,encrypted,u.id),st(db,"DELETE FROM challenges WHERE account=? AND (purpose='enroll-totp' OR purpose LIKE 'login:%')",u.id),st(db,'DELETE FROM web_challenges WHERE account=?',u.id),audit(db,u,'mfa_change',u.id)]);return reply({method});
+   await accountWrites(db,u,[st(db,'UPDATE accounts SET mfa=?,totp_enc=? WHERE id=?',method,encrypted,u.id),st(db,"DELETE FROM challenges WHERE account=? AND (purpose='enroll-totp' OR purpose LIKE 'login:%')",u.id),st(db,'DELETE FROM web_challenges WHERE account=?',u.id),audit(db,u,'mfa_change',u.id)]);return reply({method});
   }
   const nextName=o.name?str(o,'name',2,100):u.name,nextEmail=o.email?email(o.email):u.email,nextPhone=o.phone?phone(o.phone):u.phone;
   const ec=nextEmail!==u.email,pc=nextPhone!==u.phone,pw=o.password?await password(env,o.password):u.password;
   const credentialsChanged=ec||pc||!!o.password;
   const invalidations=credentialsChanged?[st(db,'UPDATE sessions SET revoked=1 WHERE account=?',u.id),
    st(db,'DELETE FROM challenges WHERE account=?',u.id),st(db,'DELETE FROM web_challenges WHERE account=?',u.id)]:[];
-  try{await db.batch([st(db,"UPDATE accounts SET name=?,email=?,phone=?,password=?,email_ok=CASE WHEN ? THEN 0 ELSE email_ok END,phone_ok=CASE WHEN ? THEN 0 ELSE phone_ok END,status=CASE WHEN ? THEN 'pending' ELSE status END WHERE id=?",nextName,nextEmail,nextPhone,pw,+ec,+pc,+(ec||pc),u.id),...invalidations,audit(db,u,'profile_change',u.id)]);}catch(e){if(String(e).includes('UNIQUE'))throw new Problem(409,'Email or phone already in use.');throw e;}
+  try{await accountWrites(db,u,[st(db,"UPDATE accounts SET name=?,email=?,phone=?,password=?,email_ok=CASE WHEN ? THEN 0 ELSE email_ok END,phone_ok=CASE WHEN ? THEN 0 ELSE phone_ok END,status=CASE WHEN ? THEN 'pending' ELSE status END WHERE id=?",nextName,nextEmail,nextPhone,pw,+ec,+pc,+(ec||pc),u.id),...invalidations,audit(db,u,'profile_change',u.id)]);}catch(e){if(String(e).includes('UNIQUE'))throw new Problem(409,'Email or phone already in use.');throw e;}
   const verification={};if(ec)verification.email=await challenge(env,u,'verify:email','email',nextEmail,new URL(req.url).origin);if(pc)verification.sms=await challenge(env,u,'verify:sms','sms',nextPhone,new URL(req.url).origin);wake(env,ctx);return reply({saved:true,verification});
  }
  throw new Problem(404,'Account route unavailable.');

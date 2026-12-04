@@ -231,7 +231,7 @@ test('J3 local D1 returns a byte-identical profile image through the authenticat
  const {DB,env,user}=rig();t.after(()=>DB.raw.close());const owner=await user();
  const d1=await mf.getD1Database('DB','pictures');
  // Use the real migrated table definitions and a fresh fixture account/session.
- for(const name of ['departments','accounts','sessions','avatars']){
+ for(const name of ['departments','accounts','sessions','avatars','operations_precondition','enforce_operations_precondition']){
   await d1.prepare(DB.raw.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(name).sql).run();
  }
  await d1.prepare("INSERT INTO accounts(id,name,email,phone,password,status,document_type,created) VALUES(?,'Fixture','owner@helper.test','fixture','fixture','active','fixture',?)").bind(owner.id,now()).run();

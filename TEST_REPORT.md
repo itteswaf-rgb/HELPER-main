@@ -1,5 +1,25 @@
 # HELPER verification report
 
+## Private data and evidence hardening
+
+- **Access and privacy.** Case writes recheck the session, current department and applicable role or assignment inside the write transaction. Evidence downloads recheck private case access after retrieving and verifying the bytes. A team upsert can update only a row in the authorized department, including when two agencies submit the same ID concurrently. The signed-in classifier uses only the reporter's own verified reports, with keyword fallback when the eligible corpus is too small. Staff evaluation uses the department scope, with global access retained for central staff. Existing confidence snapshots keep their historical values and version.
+- **Uploads and storage.** New JPEG, PNG, MP4 and WebM uploads require bounded, recognizable container structure. Images have a 40-megapixel limit. Evidence keeps the existing 8 MiB limit and avatars keep the 128 KiB limit. Downloads use the stored byte count and digest and remain attachments. Local assets reject traversal, hidden paths and linked files outside the asset tree. Evidence writes are exclusive and use bounded local reads. Existing evidence bytes are preserved.
+- **Data lifecycle and keys.** The last-active-super-administrator guard runs inside the deletion transaction. Profile, preferences, contact and avatar writes recheck account and session state before writing. Cleanup removes expired trusted shares and old alert fixes and clears expired responder coordinates while preserving assignment history. Invalid retention settings cause the affected retention step to be skipped. Backups and restores accept the expected database, keys and flat evidence files, reject path escapes and links, and retain the previous active data directory on restore. Local startup stops if existing key-dependent data lacks its application key. The encryption format and key derivation remain unchanged.
+
+| Verification | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| `node --experimental-sqlite --test tests/platform.test.mjs tests/responder-operations.test.mjs tests/operations.test.mjs tests/security.test.mjs tests/moderation.test.mjs` | 70 | 0 | 0 |
+| `node --experimental-sqlite --test --test-name-pattern='^(private evidence\|browser enforces\|Privacy controls\|G10 case map)' tests/audit-browser.mjs` | 4 | 0 | 0 |
+
+The first runs exposed a Windows sandbox path-resolution compatibility issue, unset retention rows in a fixture, a shared browser reporting quota and an incomplete WebM recording fixture. The final runs used native path resolution and isolated fixtures. Edge produced genuine JPEG and WebM uploads and verified exact download bytes and cross-department denial. MP4 was checked with structural fixtures. All services and data used in these runs were disposable or mocked. This change adds no migration or dependency.
+
+**Security and deployment checklist**
+
+1. Keep evidence storage private. In isolated staging, verify that the application serves evidence only to the case owner or authorized staff. Test anonymous access, different-department access, revoked access and corrupt or oversized stored objects.
+2. Keep the original application key with protected, access-controlled backups. Restore and decrypt sample fixture data in an isolated environment before relying on a snapshot. The snapshot manifest checks file integrity. Obtain snapshots from a trusted source.
+3. Verify scheduled cleanup in staging. Trusted shares expire after 15 minutes, alert targeting fixes after 24 hours and responder coordinate pairs after two minutes. Confirm read-notification retention settings and preserve operational records according to an approved retention policy.
+4. Establish an evidence retention and deletion policy, a scanning or quarantine policy for untrusted files, and a review policy for sensitive free text. Container checks and file hashes do not decode every frame, scan for malware or remove embedded metadata. Account deletion retains case and audit history, evidence and the existing encrypted delivery queue under their existing rules. Secure those records and backups separately.
+
 ## Deployment security hardening
 
 - **Authentication and authorization.** Session creation rechecks the account lock, credential state and role. A password or contact change invalidates prior sign-in, recovery and pending passkey enrollment challenges. MFA changes invalidate outstanding sign-in and enrollment challenges. Passkey completion consumes only a challenge for the matching operation and, for enrollment, the matching signed-in account. A departmentless agency administrator cannot access a citizen's identity through the staff account API. Existing case, department, assignment and moderation checks remain in place.
