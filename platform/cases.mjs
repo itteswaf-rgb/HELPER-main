@@ -1,4 +1,4 @@
-import {Problem,demand,str,choice,coord,uid,now,one,all,st,run,reply,allowed,need,central,audit,prefs,readBytes,digest,mac} from './core.mjs';
+import {Problem,demand,str,choice,coord,uid,now,one,all,st,run,reply,allowed,need,central,audit,prefs,readBytes,digest,mac,throttleBucket} from './core.mjs';
 import {dispatchIncident,wake,notice,outward} from './delivery.mjs';
 import {offerAssignment,caseOperations,requestHandover,commit,participantGuard} from './responder-operations.mjs';
 import {validMapPoint} from '../public/case-routes.mjs';
@@ -54,7 +54,7 @@ export async function createCase(req,env,u,o,ctx){
  const analysis=await assess(db,u,description);
  const lowConfidence=analysis.confidence!=null&&analysis.confidence<reviewThreshold;
  if(lowConfidence)analysis.flags.push('Low classification confidence; human review requested');
- const writes=[st(db,'INSERT INTO report_submissions(actor,created) VALUES(?,?)',u.id,t),st(db,'DELETE FROM report_submissions WHERE created<?',t-600000),
+ const writes=[st(db,'INSERT INTO report_submissions(actor,created) VALUES(?,?)',sos?'sos:'+u.id:u.id,t),st(db,'DELETE FROM report_submissions WHERE created<?',t-600000),
  st(db,'INSERT INTO reports(id,receipt,category,title,area,landmark,details,occurred,updated,state,lat,lon,reference,contact) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,await digest(receipt),category,title,area,landmark,description,new Date(t).toISOString(),new Date(t).toISOString(),'pending',lat,lon,'',''),
  st(db,'INSERT INTO incident_cases VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',id,u.id,visibility,(o.anonymous??prefs(u).anonymous)!==false?1:0,severity,sos?1:0,affected,accuracy,'Pending',0,department,t,t),
  st(db,'INSERT INTO analysis VALUES(?,?,?,?,?)',id,analysis.category,JSON.stringify(analysis.flags),analysis.model,t),history(db,u,id,'created',sos?'SOS requested':'Report submitted'),notice(db,u.id,id,'case','Your report was received by HELPER.'),audit(db,u,'case_create',id),st(db,'INSERT INTO case_delivery_jobs(report) VALUES(?)',id),st(db,'INSERT INTO case_requests VALUES(?,?,?)',u.id,key,id)];
@@ -157,7 +157,8 @@ export async function caseAction(req,env,u,id,action,o,ctx){
   return reply({updated:t});
  }
  if(action==='evidence'&&req.method==='POST'){
-  demand(env.EVIDENCE,503,'Private media storage is unavailable.');const bytes=await readBytes(req,8*1024*1024);const mime=mediaType(bytes);demand(mime,415,'Upload a JPEG, PNG, MP4 or WebM file.');
+  demand(env.EVIDENCE,503,'Private media storage is unavailable.');await throttleBucket(db,'evidence|'+u.id,20);
+  const bytes=await readBytes(req,8*1024*1024);const mime=mediaType(bytes);demand(mime,415,'Upload a JPEG, PNG, MP4 or WebM file.');
   const key=uid(), hash=await digest(bytes);await env.EVIDENCE.put(key,bytes,{httpMetadata:{contentType:mime}});
   try{await participantBatch([st(db,'INSERT INTO evidence VALUES(?,?,?,?,?,?,?)',key,id,u.id,mime,bytes.length,hash,t),history(db,u,id,'evidence','Evidence attached')]);}catch(e){await env.EVIDENCE.delete(key);throw e;}return reply({id:key,mime},201);
  }

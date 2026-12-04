@@ -1,6 +1,7 @@
 import {platform, maintenance} from './platform/api.mjs';
 import {stream,broadcast} from './platform/live.mjs';
-import {actor,allowed,central,Problem,now,st} from './platform/core.mjs';
+import {actor,allowed,body,central,Problem,now,st} from './platform/core.mjs';
+import {checkRequest,secureResponse} from './platform/security.mjs';
 export {LiveUpdates} from './platform/live.mjs';
 const fields = "id, category, title, area, landmark, details, occurred, updated, state, lat, lon";
 const categories = new Set(["accident", "roadblock", "child", "item", "theft", "other"]);
@@ -44,38 +45,14 @@ async function requireReviewer(request, env) {
   const supplied = request.headers.get("X-Review-Key");
   if(!supplied)throw new InputError(403,"Sign in with a central reviewer account or use an authorized reviewer password.");
   if (!env.REVIEW_KEY) throw new InputError(503, "The owner must set the REVIEW_KEY secret before using the desk.");
-  const [actual, expected] = await Promise.all([hash(supplied || ""), hash(env.REVIEW_KEY)]);
+  const [actual, expected] = await Promise.all([hash(supplied.length<=256?supplied:""), hash(env.REVIEW_KEY)]);
   let mismatch = 0;
   for (let i=0; i<actual.length; i++) mismatch |= actual.charCodeAt(i) ^ expected.charCodeAt(i);
-  if (!supplied || mismatch) {
+  if (mismatch || supplied.length>256) {
     await limit(env.DB, request, "login", 10);
     throw new InputError(403, "Check your reviewer password and try again.");
   }
   return null;
-}
-async function readForm(request) {
-  const origin = request.headers.get("Origin");
-  if (origin && origin !== new URL(request.url).origin) throw new InputError(403, "Open this form in Helper App.");
-  if (request.headers.get("Sec-Fetch-Site")==="cross-site") throw new InputError(403, "Open this form in Helper App.");
-  if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json")
-    throw new InputError(415, "Submit JSON data.");
-  const reader = request.body?.getReader();
-  if (!reader) throw new InputError(400, "Empty request.");
-  const parts = [];
-  let size = 0;
-  while (true) {
-    const {value, done} = await reader.read();
-    if (done) break;
-    size += value.byteLength;
-    if (size > 16384) {await reader.cancel(); throw new InputError(413, "Request is too large.");}
-    parts.push(value);
-  }
-  try {
-    const data = await new Blob(parts).text();
-    const value = JSON.parse(data);
-    if (!value || typeof value !== "object" || Array.isArray(value)) throw Error();
-    return value;
-  } catch {throw new InputError(400, "Invalid form.");}
 }
 function pin(input, category) {
   if (category === "child" || (input.lat == null && input.lon == null)) return [null, null];
@@ -121,10 +98,11 @@ async function route(request, env) {
     }
   }
   if (request.method === "POST") {
-    const input = await readForm(request);
+    const input = await body(request,16384);
     if (path === "/api/reports" || path === "/api/tips") await limit(db,request,"submit",20);
     if (path === "/api/reports") return submit(db,input,request);
     if (path === "/api/track") {
+      await limit(db,request,"board-receipt",40);
       const receipt = await hash(field(input,"receipt",10,100));
       const row = await db.prepare("SELECT id,title,state,updated FROM reports WHERE receipt=? AND id NOT LIKE 'h-%'").bind(receipt).first();
       if (!row) throw new InputError(404,"Receipt not found on this board.");
@@ -159,13 +137,21 @@ async function route(request, env) {
 export default {
   async scheduled(event,env,ctx){ctx.waitUntil(maintenance(env));},
   async fetch(request, env, ctx) {
-    const path=new URL(request.url).pathname;
-    if(path==="/api/v2/live" && request.method==="GET") return stream(request,env);
-    if(path.startsWith("/api/v2/")){const response=await platform(request,env,ctx);if(response.ok && request.method==="POST" && ctx?.waitUntil && env.LIVE)ctx.waitUntil(broadcast(request,env).catch(()=>{}));return response;}
-    try {return await route(request,env);}
-    catch (error) {
-      if (error instanceof InputError || error instanceof Problem) return json({error:error.message},error.status);
-      return json({error:"The board is temporarily unavailable. Please try again."},503);
+    const url=new URL(request.url),path=url.pathname;
+    let response;
+    try {
+      checkRequest(request,url,env);
+      if(path==="/api/v2/live" && request.method==="GET")response=await stream(request,env);
+      else if(path.startsWith("/api/v2/")){
+        response=await platform(request,env,ctx);
+        if(response.ok && request.method==="POST" && ctx?.waitUntil && env.LIVE)ctx.waitUntil(broadcast(request,env).catch(()=>{}));
+      }else response=await route(request,env);
     }
+    catch (error) {
+      response=error instanceof InputError || error instanceof Problem
+        ?json({error:error.message},error.status)
+        :json({error:"The board is temporarily unavailable. Please try again."},503);
+    }
+    return secureResponse(response,url);
   }
 };

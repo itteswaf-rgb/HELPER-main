@@ -1,4 +1,4 @@
-import {Problem,demand,str,choice,uid,now,one,all,st,run,reply,open,need,central,perms,audit} from './core.mjs';
+import {Problem,demand,str,choice,uid,now,one,all,st,run,reply,open,need,central,perms,audit,throttleBucket} from './core.mjs';
 import {activate,createAccount,challenge} from './auth.mjs';
 import {enqueue,wake,notice,outward} from './delivery.mjs';
 import {classify,training} from './intelligence.mjs';
@@ -14,12 +14,12 @@ export async function staffRoute(env,req,u,path,o,ctx){
  if(path==='directory'){await need(db,u,'dispatch');return reply(await all(db,"SELECT id,name,department,duty,availability,changed FROM responder_availability WHERE (? OR department=?) ORDER BY name",+central(u),u.department));}
  if(path==='person'){
   await need(db,u,'personnel');const target=await one(db,'SELECT * FROM accounts WHERE id=?',str(o,'id'));demand(target&&target.id!==u.id&&target.status!=='deleted',403,'Account unavailable.');
-  demand(target.role!=='super_admin'&&(u.role==='super_admin'||(!privileged.includes(target.role)&&(central(u)||target.department===u.department))),403,'Role or department outside your authority.');
+  demand(target.role!=='super_admin'&&(u.role==='super_admin'||(!privileged.includes(target.role)&&(central(u)||(u.department&&target.department===u.department)))),403,'Role or department outside your authority.');
   const action=choice(o.action,['approve','reject','suspend','ban','deactivate','reactivate','role','identity','government'],'personnel action');const note=str(o,'note',3,500);
   if(action==='identity'){const document=target.document_enc?await open(env,target.document_enc):null;await audit(db,u,'identity_viewed',target.id,document?'available':'unavailable').run();return reply({document_type:target.document_type,document});}
   if(action==='government'){
    demand(env.IDENTITY_API_URL?.startsWith('https://')&&env.IDENTITY_API_TOKEN,503,'Authorized government verification service is unconfigured.');
-   const r=await fetch(env.IDENTITY_API_URL,{method:'POST',headers:{Authorization:'Bearer '+env.IDENTITY_API_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({documentType:target.document_type,document:await open(env,target.document_enc),name:target.name,department:target.department})});
+   const r=await fetch(env.IDENTITY_API_URL,{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),headers:{Authorization:'Bearer '+env.IDENTITY_API_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({documentType:target.document_type,document:await open(env,target.document_enc),name:target.name,department:target.department})});
    demand(r.ok,502,'Government verification unavailable.');const result=await r.json();demand(typeof result.verified==='boolean',502,'Invalid verification response.');
    await db.batch([st(db,'INSERT INTO verification_records VALUES(?,?,?,?,?,?,?)',uid(),target.id,u.id,'government',result.verified?'match':'no match',note,t),audit(db,u,'government_check',target.id,result.verified?'match':'no match')]);return reply({matched:result.verified});
   }
@@ -33,6 +33,7 @@ export async function staffRoute(env,req,u,path,o,ctx){
  if(path==='bulk'){await need(db,u,'personnel');demand(Array.isArray(o.rows)&&o.rows.length<=50&&o.rows.length>0,400,'Import 1–50 rows at once.');const results=[];for(const [i,r] of o.rows.entries()){try{demand(central(u)||r.department===u.department,403,'Department mismatch.');const a=await createAccount(env,{...r,kind:'authority'});for(const [ch,to] of [['email',a.email],['sms',a.phone]])await challenge(env,a,'verify:'+ch,ch,to,new URL(req.url).origin);results.push({row:i+1,status:'pending'});}catch(e){results.push({row:i+1,error:e instanceof Problem?e.message:'Import failed'});}}await audit(db,u,'bulk_import',u.department||'central',String(results.length)).run();wake(env,ctx);return reply({results});}
  if(path==='announce'){
   await need(db,u,'announce');const area=str(o,'area',2,80),body=str(o,'body',5,1200),kind=choice(o.kind,['Safety tip','Announcement','Curfew','Evacuation','Emergency warning'],'announcement');const id=uid();
+  await throttleBucket(db,'announce|'+u.id,20);
   const geo=o.bounds;let filter="json_extract(preferences,'$.area')=? COLLATE NOCASE",params=[area];if(geo){demand(Array.isArray(geo)&&geo.length===4&&geo.every(Number.isFinite)&&geo[0]>=-90&&geo[2]<=90&&geo[1]>=-180&&geo[3]<=180&&geo[0]<geo[2]&&geo[1]<geo[3],400,'Invalid geographical boundary.');filter='id IN (SELECT account FROM alert_locations WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND updated>? AND updated<=?) AND json_extract(preferences,\'$.location\')=\'always\'';params=[geo[0],geo[2],geo[1],geo[3],t-86400000,t];}
   if(!essentialAlert({kind})){
    filter+=" AND coalesce(json_extract(preferences,'$.mode'),'all') NOT IN ('silent','critical')"+
@@ -62,7 +63,7 @@ export async function staffRoute(env,req,u,path,o,ctx){
  if(path==='teams'){await need(db,u,'dispatch');if(req.method==='GET')return reply(await all(db,'SELECT * FROM teams WHERE ? OR department=?',+central(u),u.department));const dept=central(u)?str(o,'department'):u.department,id=o.id||uid();const existing=await one(db,'SELECT department FROM teams WHERE id=?',id);demand(!existing||existing.department===dept,403,'Team unavailable.');await db.batch([st(db,'INSERT INTO teams VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,available=excluded.available',id,dept,str(o,'name',2,100),o.available===false?0:1),audit(db,u,'team_edit',id)]);return reply({id});}
  if(path==='config'){
   await need(db,u,'config');if(req.method==='GET')return reply({settings:await all(db,'SELECT * FROM platform_config'),departments:await all(db,'SELECT * FROM departments'),rules:await all(db,'SELECT * FROM role_rules')});
-  if(o.permission){await need(db,u,'grant');demand(perms[o.role]?.includes(o.permission)&&o.role!=='super_admin',400,'Invalid role permission.');await db.batch([st(db,'INSERT OR REPLACE INTO role_rules VALUES(?,?,?)',o.role,o.permission,o.enabled?1:0),audit(db,u,'permission',o.role,o.permission)]);}
+  if(o.permission){await need(db,u,'grant');demand(typeof o.role==='string'&&Object.hasOwn(perms,o.role)&&perms[o.role].includes(o.permission)&&o.role!=='super_admin'&&typeof o.enabled==='boolean',400,'Invalid role permission.');await db.batch([st(db,'INSERT OR REPLACE INTO role_rules VALUES(?,?,?)',o.role,o.permission,o.enabled?1:0),audit(db,u,'permission',o.role,o.permission)]);}
   else if(o.department){await db.batch([st(db,'UPDATE departments SET name=? WHERE id=?',str(o,'name',2,100),str(o,'department')),audit(db,u,'department_name',o.department)]);}
   else{const name=choice(o.name,['retention_days','inactive_days','alert_interval_seconds','alert_cooldown_seconds'],'setting');
    const [min,max]=name==='alert_cooldown_seconds'?[0,300]:name==='alert_interval_seconds'?[2,60]:[30,3650];

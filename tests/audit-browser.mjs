@@ -41,6 +41,31 @@ async function visit(page,who,route){
  await page.goto(url+route);
 }
 
+test('browser enforces the deployed CSP on the local workspace and rejects unexpected HTTP hosts',async t=>{
+ const page=await context.newPage();t.after(()=>page.close());
+ await visit(page,'resident','/workspace.html#settings');
+ await page.locator('#prefs').waitFor();
+ const navigation=await page.request.get(url+'/workspace.html');
+ assert.equal(navigation.headers()['x-frame-options'],'DENY');
+ assert.match(navigation.headers()['permissions-policy'],/geolocation=\(self\)/);
+ const directive=await page.evaluate(()=>new Promise(resolve=>{
+  const timeout=setTimeout(()=>resolve(null),2500);
+  document.addEventListener('securitypolicyviolation',event=>{
+   if(event.blockedURI==='inline'){clearTimeout(timeout);resolve(event.effectiveDirective);}
+  });
+  const probe=document.createElement('script');
+  probe.textContent='window.helperPolicyProbe = true';
+  document.head.append(probe);
+ }));
+ assert.match(directive,/^script-src/);
+ assert.equal(await page.evaluate(()=>window.helperPolicyProbe),undefined);
+ const untrusted=await page.request.get(url+'/workspace.html',{headers:{Host:'non-loopback.fixture'}});
+ assert.equal(untrusted.status(),421);
+ const response=await page.request.get(url+'/api/v2/me');
+ assert.equal(response.headers()['cache-control'],'no-store');
+ assert.equal(response.headers()['cross-origin-resource-policy'],'same-origin');
+});
+
 test('C11 Bangla complaint submission and department review stay private on mobile',async t=>{
  const page=await context.newPage();t.after(()=>page.close());
  const initial=db.prepare("SELECT preferences FROM accounts WHERE id='resident'").get().preferences;
@@ -127,7 +152,10 @@ test('Privacy controls preserve manual pins and mask anonymous reporters in case
 });
 
 test('Notification settings and foreground batches preserve urgent alerts and pace ordinary alerts',async t=>{
- const page=await context.newPage();t.after(()=>page.close());
+ const page=await context.newPage();t.after(async()=>{
+  // Playwright's fixed clock belongs to the browser context. Restore it before later tests compare GPS times with the server.
+  try{await page.clock.setSystemTime(Date.now());}finally{await page.close();}
+ });
  db.exec("INSERT OR REPLACE INTO platform_config VALUES('alert_interval_seconds','60'),('alert_cooldown_seconds','20')");
  db.prepare("UPDATE accounts SET preferences=? WHERE id='resident'").run(JSON.stringify({lang:'bn',theme:'system',mode:'all',area:'Mirpur',location:'off'}));
  const at=Date.now();
@@ -307,7 +335,10 @@ test('G10 case map shows only authorized current route estimates and recovers fr
  await page.reload();await page.locator('#detail-map .leaflet-marker-icon').waitFor();assert.equal(await paths.count(),0);
  await visit(page,'fire-desk',route);await paths.first().waitFor();
  await page.route(endpoint,r=>r.fulfill({status:503,contentType:'application/json',body:'{"error":"Fixture outage"}'}),{times:1});
- const refresh=()=>page.evaluate(async()=>{const {state}=await import('/ui.mjs');await state.refresh?.().catch(()=>{});});
+ const refresh=async()=>{
+  await page.waitForFunction(async()=>typeof (await import('/ui.mjs')).state.refresh==='function');
+  await page.evaluate(async()=>{const {state}=await import('/ui.mjs');await state.refresh().catch(()=>{});});
+ };
  await refresh();await page.getByText(/Case map update unavailable/).waitFor();assert.equal(await paths.count(),0);
  await refresh();await paths.first().waitFor();
  // A duplicate origin is drawn once. A coincident incident/position produces no line.

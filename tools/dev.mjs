@@ -15,6 +15,16 @@ const port=Number(process.env.PORT||8787),origin='http://127.0.0.1:'+port;
 // Stands in for the hosted cron trigger: retries queued work and applies retention policies.
 function every(ms,task){let busy=false;const tick=async()=>{if(busy)return;busy=true;try{await task(env);}catch(e){console.error('HELPER background task failed',e.name);}finally{busy=false;}};setInterval(tick,ms).unref();tick();}
 every(60000,maintenance);every(3000,drain);
-http.createServer(async (incoming,res)=>{try{const init={method:incoming.method,headers:incoming.headers};if(!['GET','HEAD'].includes(incoming.method)){init.body=Readable.toWeb(incoming);init.duplex='half';}
- const req=new Request(origin+incoming.url,init);const response=await worker.fetch(req,env,{waitUntil:p=>p.catch(()=>{})});res.writeHead(response.status,Object.fromEntries(response.headers));if(response.body)Readable.fromWeb(response.body).pipe(res);else res.end();}catch{res.writeHead(500);res.end('Local server error.');}}).listen(port,'127.0.0.1',()=>console.log('HELPER '+origin+' · Development only. OTP messages go to '+path.join(folder,'development-mailbox.jsonl')));
+http.createServer(async (incoming,res)=>{try{
+ const host=incoming.headers.host;
+ if(!['127.0.0.1:'+port,'localhost:'+port].includes(host)||!/^\/(?![\/\\])/.test(incoming.url)||incoming.url.includes('\\')){
+  res.writeHead(421,{'Cache-Control':'no-store','Content-Type':'text/plain; charset=utf-8','X-Content-Type-Options':'nosniff'});
+  res.end('Use the local HELPER address.');return;
+ }
+ const headers={...incoming.headers};delete headers['cf-connecting-ip'];
+ const init={method:incoming.method,headers};if(!['GET','HEAD'].includes(incoming.method)){init.body=Readable.toWeb(incoming);init.duplex='half';}
+ const req=new Request('http://'+host+incoming.url,init);
+ const response=await worker.fetch(req,env,{waitUntil:p=>p.catch(()=>{})});
+ res.writeHead(response.status,Object.fromEntries(response.headers));if(response.body)Readable.fromWeb(response.body).pipe(res);else res.end();
+}catch{res.writeHead(500);res.end('Local server error.');}}).listen(port,'127.0.0.1',()=>console.log('HELPER '+origin+' · Development only. OTP messages go to '+path.join(folder,'development-mailbox.jsonl')));
 

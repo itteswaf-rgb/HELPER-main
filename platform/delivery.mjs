@@ -139,7 +139,8 @@ export async function outward(env,users,text){
 export async function captcha(env,req,token){
   if(env.DEV_CAPTCHA) return demand(await env.DEV_CAPTCHA.verify(token),400,'CAPTCHA verification failed.');
   demand(env.TURNSTILE_SECRET && env.TURNSTILE_SITE_KEY,503,'Registration needs a configured CAPTCHA provider.');
-  const r=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET,response:String(token||'')})});
+  demand(typeof token==='string'&&token.length>0&&token.length<=2048,400,'CAPTCHA verification failed.');
+  const r=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),body:new URLSearchParams({secret:env.TURNSTILE_SECRET,response:token})});
   demand(r.ok,503,'CAPTCHA provider unavailable.');const result=await r.json();
   demand(result.success&&result.hostname===new URL(req.url).hostname,400,'CAPTCHA verification failed.');
 }

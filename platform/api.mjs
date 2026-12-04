@@ -1,6 +1,6 @@
 import {extras} from './extras.mjs';
 import {directory} from './directory.mjs';
-import {actor,body,Problem,reply,demand,one,all,run,st,now,throttle,digest,need,coord,audit} from './core.mjs';
+import {actor,body,Problem,reply,demand,one,all,run,st,now,throttle,digest,need,coord,audit,requireAccountSecret} from './core.mjs';
 import {accountComplaints,reviewComplaints} from './complaints.mjs';
 import {authRoute} from './auth.mjs';
 import {accountAction} from './accounts.mjs';
@@ -12,7 +12,7 @@ import {classify,training} from './intelligence.mjs';
 import {drain,dispatchIncident,emailCapability,smsCapability} from './delivery.mjs';
 export async function maintenance(env){
  for(const job of await all(env.DB,'SELECT report FROM case_delivery_jobs LIMIT 20'))await dispatchIncident(env,job.report);
- await drain(env);const t=now();await run(env.DB,"INSERT OR REPLACE INTO system_state VALUES('last_maintenance',?)",String(t));await env.DB.batch([st(env.DB,'DELETE FROM challenges WHERE expires<?',t),st(env.DB,'DELETE FROM web_challenges WHERE expires<?',t),st(env.DB,'DELETE FROM sessions WHERE expires<?',t),st(env.DB,'DELETE FROM delivery WHERE valid_until<?',t-86400000),st(env.DB,'DELETE FROM report_submissions WHERE created<?',t-600000)]);
+ await drain(env);const t=now();await run(env.DB,"INSERT OR REPLACE INTO system_state VALUES('last_maintenance',?)",String(t));await env.DB.batch([st(env.DB,'DELETE FROM challenges WHERE expires<?',t),st(env.DB,'DELETE FROM web_challenges WHERE expires<?',t),st(env.DB,'DELETE FROM sessions WHERE expires<?',t),st(env.DB,'DELETE FROM delivery WHERE valid_until<?',t-86400000),st(env.DB,'DELETE FROM report_submissions WHERE created<?',t-600000),st(env.DB,'DELETE FROM rate_windows WHERE expires<=?',Math.floor(t/600000))]);
  const retention=await one(env.DB,"SELECT value FROM platform_config WHERE name='retention_days'");if(retention)await run(env.DB,'DELETE FROM notifications WHERE seen=1 AND created<?',t-Number(retention.value)*86400000);
  const inactive=await one(env.DB,"SELECT value FROM platform_config WHERE name='inactive_days'");if(inactive)await run(env.DB,"UPDATE accounts SET status='inactive' WHERE role<>'super_admin' AND status='active' AND coalesce(last_login,created)<?",t-Number(inactive.value)*86400000);
 }
@@ -21,13 +21,13 @@ export async function platform(req,env,ctx){
  try{
  const url=new URL(req.url),path=url.pathname.slice('/api/v2/'.length),db=env.DB,method=req.method;
  demand(['GET','POST'].includes(method),405,'Method unavailable.');
- if(method==='POST'){const origin=req.headers.get('origin');demand(!origin||origin===url.origin,403,'Cross-origin request denied.');demand(req.headers.get('Sec-Fetch-Site')!=='cross-site',403,'Cross-site request denied.');}
  if(path==='health'&&method==='GET'){const t=now();await one(db,'SELECT 1 AS healthy FROM incident_cases LIMIT 1');return reply({database:'available',elapsedMs:now()-t,time:t});}
  if(path==='capabilities'&&method==='GET')return reply({captcha:env.DEV_CAPTCHA?'development':env.TURNSTILE_SITE_KEY||null,mail:emailCapability(env),sms:smsCapability(env),evidence:!!env.EVIDENCE,live:!!env.LIVE,alertInterval:Number((await one(db,"SELECT value FROM platform_config WHERE name='alert_interval_seconds'"))?.value||4),alertCooldown:Number((await one(db,"SELECT value FROM platform_config WHERE name='alert_cooldown_seconds'"))?.value??20)});
  if(path==='receipt'&&method==='POST'){await throttle(db,req,'receipt-check',40);const o=await body(req);demand(typeof o.receipt==='string'&&o.receipt.length===72,400,'Invalid receipt.');const row=await one(db,'SELECT c.report_id AS id,c.stage,c.changed FROM reports r JOIN incident_cases c ON r.id=c.report_id WHERE r.receipt=?',await digest(o.receipt));demand(row,404,'Receipt unavailable.');return reply(row);}
- if(path.startsWith('auth/')){demand(method==='POST',405,'Use POST.');return await authRoute(path.slice(5),req,env,await body(req),ctx);}
- if(path.startsWith('passkeys/')){demand(method==='POST',405,'Use POST.');await throttle(db,req,'passkeys',45);return await passkeyRoute(req,env,path.slice(9),await body(req));}
  if(path==='directory'&&method==='GET')return await directory(env,req,null,null);
+ requireAccountSecret(env);
+ if(path.startsWith('auth/')){demand(method==='POST',405,'Use POST.');return await authRoute(path.slice(5),req,env,await body(req,8192),ctx);}
+ if(path.startsWith('passkeys/')){demand(method==='POST',405,'Use POST.');await throttle(db,req,'passkeys',45);return await passkeyRoute(req,env,path.slice(9),await body(req));}
  u=await actor(req,env);
  if(path==='complaints'||path==='staff/complaints'){
   const input=method==='POST'?await body(req,8192):{};
@@ -77,7 +77,7 @@ export async function platform(req,env,ctx){
  if(path==='assistant'&&method==='POST'){const o=await body(req);demand(typeof o.details==='string'&&o.details.length<=1600,400,'Enter a description.');return reply(classify(o.details,await training(db)));}
  if(path.startsWith('staff/')){const p=path.slice(6),read=['people','directory','audit','analytics','reviews','announcements','system'];demand(read.includes(p)?method==='GET':['teams','config','feedback'].includes(p)||method==='POST',405,'Method unavailable.');return await staffRoute(env,req,u,p,method==='POST'?await body(req):{},ctx);}
  const accessMap={me:['GET'],preferences:['POST'],contacts:['GET','POST'],notifications:['GET','POST'],sessions:['GET','POST'],profile:['POST'],mfa:['POST'],'delete-account':['POST'],export:['POST']};
- demand(accessMap[path]?.includes(method),404,'Route unavailable.');return await accountAction(req,env,u,path,method==='POST'?await body(req):{},ctx);
+ demand(Object.hasOwn(accessMap,path)&&accessMap[path].includes(method),404,'Route unavailable.');return await accountAction(req,env,u,path,method==='POST'?await body(req):{},ctx);
  }catch(e){if(e instanceof Problem){
   const [, , , group, action]=new URL(req.url).pathname.split('/');
   const staffAction=['people','person','bulk','audit','feedback','reviews','complaints','config','announce','announcements','teams','performance','routes','geography'].includes(action);
@@ -85,5 +85,5 @@ export async function platform(req,env,ctx){
   if(rejected||e.status===403||(e.status===401&&req.method==='POST')){
   const resource=group==='staff'?'staff'+(staffAction?'/'+action:''):['cases','auth','responder','complaints','directory'].includes(group)?group:'api';
   try{await audit(env.DB,group==='staff'?u:null,rejected?'staff_action_rejected':'access_denied',resource,String(e.status)).run();}catch{}
- }return reply({error:e.message},e.status);}console.error('HELPER API failure',req.method,new URL(req.url).pathname,e.name);return reply({error:'Service temporarily unavailable.'},503);}
+ }return reply({error:e.message},e.status);}console.error('HELPER API request failed');return reply({error:'Service temporarily unavailable.'},503);}
 }
