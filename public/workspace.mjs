@@ -4,6 +4,7 @@ import {authscreen} from './signin.mjs';
 import {home,report,listing,alerts} from './citizen.mjs';
 import {detail} from './case.mjs';
 import {settings} from './settings.mjs';
+import {complaintsPage} from './complaints.mjs';
 import {staff} from './staff.mjs';
 import {services} from './services.mjs';
 import {essentialAlert,notificationBatch} from './notification-policy.mjs';
@@ -46,6 +47,7 @@ async function route(){
   else if(page==='case')await detail(parts[1]);
   else if(page==='alerts')await alerts();
   else if(page==='settings')await settings();
+  else if(page==='complaints')await complaintsPage(parts[1]);
   else if(page==='services')await services();
   else if(page==='staff')await staff();
   else if(page==='assistant')await assistant();

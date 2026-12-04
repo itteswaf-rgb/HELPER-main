@@ -105,6 +105,7 @@ export async function caseAction(req,env,u,id,action,o,ctx){
  if(action==='update'){
   const kind=choice(o.kind,['update','worsening','injuries','false alarm','help arrived','human review'],'update');const text=str(o,'body',2,1600);
   const changes=[history(db,u,id,kind,text),st(db,'UPDATE incident_cases SET changed=? WHERE report_id=?',t,id),...participantNotices(db,c,u,'update','New case update: '+kind)];
+  if(staff&&!owner)changes.push(audit(db,u,'staff_case_update',id,kind));
   const closed=['Resolved','False / Needs Review'].includes(c.stage);
   if(owner&&kind==='help arrived'){demand(!closed,409,'This case is closed. Request a human review instead.');changes.push(st(db,"UPDATE incident_cases SET stage='Resolved' WHERE report_id=?",id));}
   // A reporter's false-alarm notice withdraws community visibility and sends the case to staff review.

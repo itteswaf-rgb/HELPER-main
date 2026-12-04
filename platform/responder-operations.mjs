@@ -49,7 +49,7 @@ export async function offerAssignment(db,u,c,o){
     guard(db,'SELECT 1 WHERE ? IS NULL OR EXISTS(SELECT 1 FROM teams WHERE id=? AND department=? AND available=1)',team,team,c.department),
     st(db,'UPDATE responder_work SET team=? WHERE id=?',team,prior.id),
     st(db,'UPDATE assignments SET team=? WHERE report=? AND responder=?',team,c.id,responder),
-    history(db,u,c.id,'team','Assignment team changed: '+note,t),audit(db,u,'assignment_team',c.id,prior.id+' '+note),
+    history(db,u,c.id,'team','Assignment team changed: '+note,t),audit(db,u,'assignment_team',c.id,prior.id),
     notice(db,responder,c.id,'assignment','Your assignment team changed.')]);
   }
   return reply({assigned:true,id:prior.id,state:prior.state});

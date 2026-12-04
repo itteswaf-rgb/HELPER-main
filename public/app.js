@@ -39,7 +39,7 @@ function contents(title,html){
 $("close").onclick=()=>modal.close();
 modal.addEventListener("close",()=>{reviewKey="";modalVersion++;if(location.hash==="#reports"||location.hash==="#review")history.replaceState(null,"",location.pathname);navigation();});
 async function api(path, data, admin=false){
-  const headers={}; if(data)headers["Content-Type"]="application/json";if(admin)headers["X-Review-Key"]=reviewKey;
+  const headers={}; if(data)headers["Content-Type"]="application/json";if(admin&&reviewKey)headers["X-Review-Key"]=reviewKey;
   const res=await fetch("/api/"+path,{method:data?"POST":"GET",headers,body:data?JSON.stringify(data):undefined,cache:"no-store"});
   let result;try{result=await res.json()}catch{throw Error("The board is unavailable. Check that the host is running.")}
   if(!res.ok)throw Error(result.error||"Request failed. Please try again.");
@@ -179,7 +179,7 @@ function navigation(){
 function route(){
   const hash=location.hash;
   if(hash==="#review"){
-    contents("Review desk", '<form><label>Reviewer password<input type="password" name="password" required autocomplete="current-password"></label><p role="alert" class="form-error"></p><button class="primary" type="submit">Open review desk</button></form>');
+    contents("Review desk", '<p><a href="/workspace.html#signin">Sign in as a central reviewer</a> to record your account with each decision.</p><form><label>Legacy reviewer password (leave blank when signed in)<input type="password" name="password" autocomplete="current-password"></label><p role="alert" class="form-error"></p><button class="primary" type="submit">Open review desk</button></form>');
     handleForm(body.querySelector("form"),async ({password})=>{
       reviewKey=password;
       await review();

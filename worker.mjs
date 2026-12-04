@@ -1,5 +1,6 @@
 import {platform, maintenance} from './platform/api.mjs';
 import {stream,broadcast} from './platform/live.mjs';
+import {actor,allowed,central,Problem,now,st} from './platform/core.mjs';
 export {LiveUpdates} from './platform/live.mjs';
 const fields = "id, category, title, area, landmark, details, occurred, updated, state, lat, lon";
 const categories = new Set(["accident", "roadblock", "child", "item", "theft", "other"]);
@@ -35,7 +36,13 @@ async function limit(db, request, purpose, max) {
   if (!result.meta.changes) throw new InputError(429, "Too many attempts. Try again in ten minutes.");
 }
 async function requireReviewer(request, env) {
+  const user=await actor(request,env,true).catch(error=>{
+    if(error instanceof Problem && error.status===401)return null;
+    throw error;
+  });
+  if(user && central(user) && await allowed(env.DB,user,'verify_case'))return user;
   const supplied = request.headers.get("X-Review-Key");
+  if(!supplied)throw new InputError(403,"Sign in with a central reviewer account or use an authorized reviewer password.");
   if (!env.REVIEW_KEY) throw new InputError(503, "The owner must set the REVIEW_KEY secret before using the desk.");
   const [actual, expected] = await Promise.all([hash(supplied || ""), hash(env.REVIEW_KEY)]);
   let mismatch = 0;
@@ -44,10 +51,12 @@ async function requireReviewer(request, env) {
     await limit(env.DB, request, "login", 10);
     throw new InputError(403, "Check your reviewer password and try again.");
   }
+  return null;
 }
 async function readForm(request) {
   const origin = request.headers.get("Origin");
   if (origin && origin !== new URL(request.url).origin) throw new InputError(403, "Open this form in Helper App.");
+  if (request.headers.get("Sec-Fetch-Site")==="cross-site") throw new InputError(403, "Open this form in Helper App.");
   if (request.headers.get("Content-Type")?.split(";")[0].trim() !== "application/json")
     throw new InputError(415, "Submit JSON data.");
   const reader = request.body?.getReader();
@@ -97,7 +106,7 @@ async function route(request, env) {
   const path = new URL(request.url).pathname;
   if (!path.startsWith("/api/")) return env.ASSETS.fetch(request);
   const db = env.DB;
-  if (path === "/api/review") await requireReviewer(request, env);
+  const reviewer=path==="/api/review"?await requireReviewer(request,env):null;
   if (request.method === "GET") {
     if (path === "/api/reports") {
       const query = "SELECT " + fields + " FROM reports WHERE id NOT LIKE 'h-%' AND state IN ('active','resolved') AND NOT(category='child' AND state='resolved') ORDER BY updated DESC,id";
@@ -106,7 +115,7 @@ async function route(request, env) {
     if (path === "/api/review") {
       const [reports,tips] = await db.batch([
         db.prepare("SELECT " + fields + ",reference,contact FROM reports WHERE id NOT LIKE 'h-%' ORDER BY updated DESC,id"),
-        db.prepare("SELECT id,report_id,message,contact,created FROM tips ORDER BY id DESC")
+        db.prepare("SELECT id,report_id,message,contact,created FROM tips WHERE report_id NOT LIKE 'h-%' ORDER BY id DESC")
       ]);
       return json({reports:reports.results,tips:tips.results});
     }
@@ -132,8 +141,15 @@ async function route(request, env) {
       const transitions = new Map([["active",["pending"]],["resolved",["active"]],["withdrawn",["pending","active","resolved"]]]);
       const previous = transitions.get(state);
       if (!previous) throw new InputError(400,"Choose a valid status.");
-      const result = await db.prepare("UPDATE reports SET state=?,updated=? WHERE id=? AND id NOT LIKE 'h-%' AND state IN ("+previous.map(()=>"?").join(",")+")")
-        .bind(state,new Date().toISOString(),field(input,"id",1,40),...previous).run();
+      const id=field(input,"id",1,40),t=now(),credential=reviewer?"account":"legacy shared key";
+      const where=" WHERE id=? AND id NOT LIKE 'h-%' AND state IN ("+previous.map(()=>"?").join(",")+")";
+      const [, ,result]=await db.batch([
+        st(db,"INSERT INTO audit(actor,action,target,note,created) SELECT ?,'board_review',id,state||' -> '||?,? FROM reports"+where,
+          reviewer?.id??null,state+" ("+credential+")",t,id,...previous),
+        st(db,"INSERT INTO audit(actor,action,target,note,created) SELECT ?,'board_review_rejected',id,?,? FROM reports WHERE id=? AND id NOT LIKE 'h-%' AND state NOT IN ("+previous.map(()=>"?").join(",")+")",
+          reviewer?.id??null,state+" unavailable ("+credential+")",t,id,...previous),
+        st(db,"UPDATE reports SET state=?,updated=?"+where,state,new Date(t).toISOString(),id,...previous)
+      ]);
       if (!result.meta.changes) throw new InputError(409,"The report has changed. Refresh the review desk.");
       return json({state});
     }
@@ -148,7 +164,7 @@ export default {
     if(path.startsWith("/api/v2/")){const response=await platform(request,env,ctx);if(response.ok && request.method==="POST" && ctx?.waitUntil && env.LIVE)ctx.waitUntil(broadcast(request,env).catch(()=>{}));return response;}
     try {return await route(request,env);}
     catch (error) {
-      if (error instanceof InputError) return json({error:error.message},error.status);
+      if (error instanceof InputError || error instanceof Problem) return json({error:error.message},error.status);
       return json({error:"The board is temporarily unavailable. Please try again."},503);
     }
   }

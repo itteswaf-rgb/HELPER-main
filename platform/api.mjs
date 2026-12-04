@@ -1,6 +1,7 @@
 import {extras} from './extras.mjs';
 import {directory} from './directory.mjs';
-import {actor,body,Problem,reply,demand,one,all,run,st,now,throttle,digest,need,coord} from './core.mjs';
+import {actor,body,Problem,reply,demand,one,all,run,st,now,throttle,digest,need,coord,audit} from './core.mjs';
+import {accountComplaints,reviewComplaints} from './complaints.mjs';
 import {authRoute} from './auth.mjs';
 import {accountAction} from './accounts.mjs';
 import {passkeyRoute} from './passkeys.mjs';
@@ -16,6 +17,7 @@ export async function maintenance(env){
  const inactive=await one(env.DB,"SELECT value FROM platform_config WHERE name='inactive_days'");if(inactive)await run(env.DB,"UPDATE accounts SET status='inactive' WHERE role<>'super_admin' AND status='active' AND coalesce(last_login,created)<?",t-Number(inactive.value)*86400000);
 }
 export async function platform(req,env,ctx){
+ let u;
  try{
  const url=new URL(req.url),path=url.pathname.slice('/api/v2/'.length),db=env.DB,method=req.method;
  demand(['GET','POST'].includes(method),405,'Method unavailable.');
@@ -26,7 +28,11 @@ export async function platform(req,env,ctx){
  if(path.startsWith('auth/')){demand(method==='POST',405,'Use POST.');return await authRoute(path.slice(5),req,env,await body(req),ctx);}
  if(path.startsWith('passkeys/')){demand(method==='POST',405,'Use POST.');await throttle(db,req,'passkeys',45);return await passkeyRoute(req,env,path.slice(9),await body(req));}
  if(path==='directory'&&method==='GET')return await directory(env,req,null,null);
- const u=await actor(req,env);
+ u=await actor(req,env);
+ if(path==='complaints'||path==='staff/complaints'){
+  const input=method==='POST'?await body(req,8192):{};
+  return await (path==='complaints'?accountComplaints:reviewComplaints)(db,req,u,input);
+ }
  if(path==='staff/performance'){demand(method==='GET',405,'Use GET.');return await performanceReport(db,u,url.searchParams);}
  if(path==='responder'||path.startsWith('responder/'))return await responderRoute(db,u,path,method,method==='POST'?await body(req):{});
  if(path==='directory')return await directory(env,req,u,await body(req));
@@ -72,5 +78,12 @@ export async function platform(req,env,ctx){
  if(path.startsWith('staff/')){const p=path.slice(6),read=['people','directory','audit','analytics','reviews','announcements','system'];demand(read.includes(p)?method==='GET':['teams','config','feedback'].includes(p)||method==='POST',405,'Method unavailable.');return await staffRoute(env,req,u,p,method==='POST'?await body(req):{},ctx);}
  const accessMap={me:['GET'],preferences:['POST'],contacts:['GET','POST'],notifications:['GET','POST'],sessions:['GET','POST'],profile:['POST'],mfa:['POST'],'delete-account':['POST'],export:['POST']};
  demand(accessMap[path]?.includes(method),404,'Route unavailable.');return await accountAction(req,env,u,path,method==='POST'?await body(req):{},ctx);
- }catch(e){if(e instanceof Problem){if(e.status===403||(e.status===401&&req.method==='POST')){const group=new URL(req.url).pathname.split('/').slice(0,5).join('/');await Promise.resolve(run(env.DB,'INSERT INTO audit(actor,action,target,note,created) VALUES(NULL,?,?,?,?)','access_denied',group,String(e.status),now())).catch(()=>{});}return reply({error:e.message},e.status);}console.error('HELPER API failure',req.method,new URL(req.url).pathname,e.name);return reply({error:'Service temporarily unavailable.'},503);}
+ }catch(e){if(e instanceof Problem){
+  const [, , , group, action]=new URL(req.url).pathname.split('/');
+  const staffAction=['people','person','bulk','audit','feedback','reviews','complaints','config','announce','announcements','teams','performance','routes','geography'].includes(action);
+  const rejected=u&&group==='staff'&&['person','feedback'].includes(action)&&[400,409].includes(e.status);
+  if(rejected||e.status===403||(e.status===401&&req.method==='POST')){
+  const resource=group==='staff'?'staff'+(staffAction?'/'+action:''):['cases','auth','responder','complaints','directory'].includes(group)?group:'api';
+  try{await audit(env.DB,group==='staff'?u:null,rejected?'staff_action_rejected':'access_denied',resource,String(e.status)).run();}catch{}
+ }return reply({error:e.message},e.status);}console.error('HELPER API failure',req.method,new URL(req.url).pathname,e.name);return reply({error:'Service temporarily unavailable.'},503);}
 }

@@ -11,6 +11,7 @@ import {issueSession} from '../platform/core.mjs';
 import {day,seedGeography} from './geography-fixture.mjs';
 
 const url='http://127.0.0.1:18996',tokens={},errors=[];
+const complaintSubject='b47d11e2-8a7a-427d-9a0b-e6ea39b6233e';
 let server,context,db;
 before(async()=>{
  const data=fs.mkdtempSync(path.join(os.tmpdir(),'helper-audit-ui-'));
@@ -19,7 +20,7 @@ before(async()=>{
  await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Fixture server stopped');})]);
  const DB=openDatabase(path.join(data,'helper.sqlite'));db=DB.raw;
  const env={DB,APP_SECRET:fs.readFileSync(path.join(data,'app.key'),'utf8')};
- for(const [id,role,dept] of [['resident','citizen',null],['fire-desk','supervisor','fire'],['police-desk','supervisor','police'],['route-one','responder','fire'],['route-two','responder','fire']]){
+ for(const [id,role,dept] of [['resident','citizen',null],['fire-desk','supervisor','fire'],['police-desk','supervisor','police'],['route-one','responder','fire'],['route-two','responder','fire'],[complaintSubject,'responder','fire'],['board-admin','system_admin',null]]){
   db.prepare("INSERT INTO accounts(id,name,email,phone,password,status,role,department,document_type,created) VALUES(?,?,?,?,?,'active',?,?,'fixture',?)")
    .run(id,id,id+'@example.test',id,'fixture',role,dept,Date.now());
   if(role==='responder')db.prepare("UPDATE accounts SET preferences=json_set(preferences,'$.location','report') WHERE id=?").run(id);
@@ -39,6 +40,59 @@ async function visit(page,who,route){
  if(who)await context.addCookies([{url,name:'helper_session',value:tokens[who]}]);
  await page.goto(url+route);
 }
+
+test('C11 Bangla complaint submission and department review stay private on mobile',async t=>{
+ const page=await context.newPage();t.after(()=>page.close());
+ const initial=db.prepare("SELECT preferences FROM accounts WHERE id='resident'").get().preferences;
+ const preferences=db.prepare("UPDATE accounts SET preferences=? WHERE id='resident'");
+ preferences.run(JSON.stringify({lang:'bn'}));
+ t.after(()=>preferences.run(initial));
+ await visit(page,'resident','/workspace.html#settings');
+ await page.getByRole('link',{name:'অ্যাকাউন্ট সম্পর্কে রিপোর্ট করুন'}).click();
+ await page.getByLabel('অ্যাকাউন্ট রেফারেন্স',{exact:true}).fill(complaintSubject);
+ await page.getByLabel('কারণ').selectOption('impersonation');
+ const details='<b>Private allegation browser fixture</b>';
+ await page.getByLabel('কী ঘটেছে? (ঐচ্ছিক)').fill(details);
+ await page.getByRole('button',{name:'রিপোর্ট জমা দিন'}).click();
+ await page.locator('#complaint-confirmation').getByText('রিপোর্ট পর্যালোচনার জন্য জমা হয়েছে।').waitFor();
+ await page.locator('#my-complaints').getByText(/পর্যালোচনার অপেক্ষায়/).waitFor();
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+
+ await visit(page,'police-desk','/workspace.html#staff');
+ await page.getByText('No account complaints in this queue.').waitFor();
+ assert.equal(await page.locator('#complaint-queue').getByText(details,{exact:true}).count(),0);
+ await visit(page,'fire-desk','/workspace.html#staff');
+ const queue=page.locator('#complaint-queue');
+ await queue.getByText(details,{exact:true}).waitFor();
+ assert.equal(await queue.locator('b').count(),0);
+ assert.ok(!(await queue.innerText()).includes('resident'));
+ await queue.getByLabel('Outcome').selectOption('dismissed');
+ await queue.getByLabel('Private review note').fill('Private browser review');
+ await queue.getByRole('button',{name:'Save outcome'}).click();
+ await queue.getByText('Private browser review',{exact:true}).waitFor();
+ await visit(page,'resident','/workspace.html#complaints');
+ await page.locator('#my-complaints').getByText(/খারিজ করা হয়েছে/).waitFor();
+ assert.equal(await page.getByText('Private browser review',{exact:true}).count(),0);
+ await visit(page,complaintSubject,'/workspace.html#complaints');
+ await page.getByText('No account reports yet.').waitFor();
+});
+
+test('B11 signed-in board review and audit panel display an attributed decision',async t=>{
+ const page=await context.newPage();t.after(()=>page.close());
+ const id=crypto.randomUUID(),time=new Date().toISOString();
+ db.prepare("INSERT INTO reports VALUES(?,?,'other','Board accountability browser fixture','Mirpur','Bus stop','Synthetic review fixture',?,?,'pending',NULL,NULL,'','')")
+  .run(id,id,time,time);
+ await visit(page,'board-admin','/#review');
+ await page.getByRole('button',{name:'Open review desk'}).click();
+ const report=page.locator('.review-card').filter({hasText:'Board accountability browser fixture'});
+ await report.getByRole('button',{name:'Withhold'}).click();
+ await page.locator('#queue').selectOption('withdrawn');
+ await report.getByRole('heading',{name:'Board accountability browser fixture'}).waitFor();
+ await page.goto(url+'/workspace.html#staff');
+ const record=page.locator('.item').filter({hasText:'pending -> withdrawn (account)'});
+ await record.getByText(/board-admin/).waitFor();
+ assert.equal(db.prepare("SELECT state FROM reports WHERE id=?").get(id).state,'withdrawn');
+});
 
 test('Privacy controls preserve manual pins and mask anonymous reporters in case views',async t=>{
  const page=await context.newPage();t.after(()=>page.close());

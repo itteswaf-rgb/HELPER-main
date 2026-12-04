@@ -61,6 +61,10 @@ export async function detail(id){
   await api('sharing/'+id,point);toast(tr('Location shared for 15 minutes.','১৫ মিনিটের জন্য অবস্থান শেয়ার করা হয়েছে।'));
  });
  click('stop-share',async()=>{await api('sharing/'+id,{stop:true});toast(tr('Location sharing stopped.','অবস্থান শেয়ার বন্ধ হয়েছে।'));});
- async function messages(){const msgs=await api(base+'/messages');const el=$('#message-list');if(!el||!chat.isConnected)return;const sig=msgs.map(x=>x.id).join(',');if(el.dataset.ids===sig)return;el.dataset.ids=sig;el.innerHTML=msgs.length?msgs.slice().reverse().map(m=>'<article class="msg"><strong>'+esc(m.name)+'</strong> · '+esc(m.role)+'<p>'+esc(m.body)+'</p><small>'+esc(date(m.created))+'</small></article>').join(''):empty('No messages yet.');}
+ async function messages(){const msgs=await api(base+'/messages');const el=$('#message-list');if(!el||!chat.isConnected)return;const sig=msgs.map(x=>x.id+':'+(x.sender||'')).join(',');if(el.dataset.ids===sig)return;el.dataset.ids=sig;el.innerHTML=msgs.length?msgs.slice().reverse().map(m=>{
+  const reportLink=m.sender!==state.user.id&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(m.sender||'')
+   ?'<p><a href="#complaints/'+esc(m.sender)+'">'+esc(tr('Report this account','এই অ্যাকাউন্ট সম্পর্কে রিপোর্ট করুন'))+'</a></p>':'';
+  return '<article class="msg"><strong>'+esc(m.name)+'</strong> · '+esc(m.role)+'<p>'+esc(m.body)+'</p><small>'+esc(date(m.created))+'</small>'+reportLink+'</article>';
+ }).join(''):empty('No messages yet.');}
  if(data.canMessage){chat.innerHTML=panel('Case conversation','<div id="message-list" aria-live="polite"></div>'+form('message',area('Message the case participants','body',1),'Send message'));bind('message',async(o,f)=>{await api(base+'/messages',o);f.reset();await messages();});await messages();}state.refresh=reload;
 }

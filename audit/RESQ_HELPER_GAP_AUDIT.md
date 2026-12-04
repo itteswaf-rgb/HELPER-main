@@ -10,9 +10,9 @@ Dispatchers can now offer work to individuals or teams, see who accepted and fol
 
 | Classification | Requirements |
 |---|---:|
-| IMPLEMENTED AND VERIFIED | 98 |
+| IMPLEMENTED AND VERIFIED | 99 |
 | IMPLEMENTED, NOT VERIFIED | 0 |
-| PARTIALLY IMPLEMENTED | 37 |
+| PARTIALLY IMPLEMENTED | 36 |
 | MISSING | 0 |
 | NOT APPLICABLE / DEFERRED | 2 |
 | **Total** | **137** |
@@ -89,7 +89,7 @@ File links trace the UI into its handler. The common API router and session guar
 | <a id="req-b8"></a>**B8** Role and permission management | IMPLEMENTED AND VERIFIED | [public/staff.mjs][src-sf] | [platform/staff.mjs][src-st], [platform/core.mjs][src-co] | `accounts`, `role_rules`, `sessions`, `audit` | [P8](#p8) [X7](#x7) | The super administrator can change a verified employee’s role and toggle supported role permissions. A prior session was revoked and an actual dispatch permission was disabled and restored. Roles have fixed permission ceilings. |
 | <a id="req-b9"></a>**B9** Bulk authority/personnel registration | IMPLEMENTED AND VERIFIED | [public/staff.mjs][src-sf] | [platform/staff.mjs][src-st], [platform/auth.mjs][src-au] | `accounts`, `departments`, `challenges`, `audit`, `delivery` | [P6](#p6) [BF](#bf) | CSV maps to a personnel bulk API, limited to 50 rows. A duplicate yields a per-row error while the valid row persists as pending. The focused browser run submitted CSV at both widths and checked pending accounts in SQLite. |
 | <a id="req-b10"></a>**B10** Authority account suspension/deactivation | IMPLEMENTED AND VERIFIED | [public/staff.mjs][src-sf] | [platform/staff.mjs][src-st], [platform/core.mjs][src-co] | `accounts`, `sessions`, `verification_records`, `audit` | [P6](#p6) [X7](#x7) | An authorized reviewer suspended an active responder and the old session failed immediately. Deactivation uses the same path with inactive status. The suspension branch was exercised directly. |
-| <a id="req-b11"></a>**B11** Authority activity audit logs | PARTIALLY IMPLEMENTED | [public/staff.mjs][src-sf], [public/moderation.mjs][src-md], [public/case.mjs][src-cd] | [platform/staff.mjs][src-st], [platform/cases.mjs][src-ca], [platform/api.mjs][src-rt], [platform/core.mjs][src-co], [worker.mjs][src-wo] | `audit`, `verification_records`, `case_history` | [O1](#o1) [O4](#o4) [O9](#o9) [X6](#x6) [X7](#x7) | Assignment, status, identity views, personnel and configuration decisions have records. The central log paginates. Public-board decisions lack an identified reviewer and durable decision history. Some private actions have only domain history or notice rows. Define auditable actions and cover the omissions. |
+| <a id="req-b11"></a>**B11** Authority activity audit logs | PARTIALLY IMPLEMENTED | [public/staff.mjs][src-sf], [public/app.js](../public/app.js) | [platform/staff.mjs][src-st], [platform/cases.mjs][src-ca], [platform/api.mjs][src-rt], [worker.mjs][src-wo] | `audit`, `verification_records`, `case_history` | [O1](#o1) [O4](#o4) [O9](#o9) · [Moderation tests](../TEST_REPORT.md#moderation-accountability) | The central log is append-only and records signed-in reviewer attribution, board transitions, stale decisions and staff case updates. The legacy reviewer password still authorizes board decisions. Those records identify the credential type and have no individual actor. Pre-migration board decisions cannot be reconstructed. |
 | <a id="req-b12"></a>**B12** Multi-factor authentication for privileged accounts | IMPLEMENTED AND VERIFIED | [public/signin.mjs][src-si], [public/settings.mjs][src-se] | [platform/auth.mjs][src-au], [platform/passkeys.mjs][src-pk], [platform/core.mjs][src-co] | `accounts`, `challenges`, `sessions`, `public_keys`, `web_challenges` | [X5](#x5) [P3](#p3) [P8](#p8) | A privileged password login required and consumed the second-factor code before the session could read the super-admin role. The alternate passkey flow requires user verification. Physical authenticators and agency identity proof were outside the run. |
 
 ### C. Citizen dashboard
@@ -106,7 +106,7 @@ File links trace the UI into its handler. The common API router and session guar
 | <a id="req-c8"></a>**C8** Nearby authorities and emergency services | IMPLEMENTED AND VERIFIED | [public/services.mjs][src-sv], [public/directory.mjs][src-di], [public/staff.mjs][src-sf] | [platform/directory.mjs][src-dr] | `service_directory`, `directory_locations` | [P8](#p8) [O9](#o9) [B2](#b2) | The published directory and Leaflet station map show a service created from the staff UI. Optional browser location sorts stations by straight-line distance. Figures describe fixed stations. |
 | <a id="req-c9"></a>**C9** Search and filtering of previous reports | IMPLEMENTED AND VERIFIED | [public/citizen.mjs][src-ct], [public/ui.mjs][src-ui] | [platform/cases.mjs][src-ca] | `reports`, `incident_cases` | [X4](#x4) [O13](#o13) [B2](#b2) [Z2](#z2) | Owner search combines text, area, category, status and creation date. In My reports the three adjacent Dhaka day filters returned each seeded report once, including the 01:00 report. The list shows the report time and separately labels later updates. |
 | <a id="req-c10"></a>**C10** Emergency response feedback and ratings | IMPLEMENTED AND VERIFIED | [public/case.mjs][src-cd], [public/moderation.mjs][src-md] | [platform/cases.mjs][src-ca], [platform/staff.mjs][src-st] | `feedback`, `feedback_reviews`, `incident_cases` | [P5](#p5) [O3](#o3) [O4](#o4) | The reporter can rate the response after resolution. Another eligible viewer can rate the reporter, and staff can moderate feedback. The tests enforce the reporter-only response rating. |
-| <a id="req-c11"></a>**C11** Suspicious-user/scammer reporting | PARTIALLY IMPLEMENTED | [public/case.mjs][src-cd], [public/moderation.mjs][src-md] | [platform/cases.mjs][src-ca], [platform/staff.mjs][src-st] | `feedback`, `feedback_reviews`, `incident_cases`, `accounts` | [O4](#o4) [B2](#b2) | Case-linked scam feedback reaches authorized moderators and can be upheld or dismissed. It targets the case and a generic scam category. A standalone complaint against an identified account and its disposition are absent. |
+| <a id="req-c11"></a>**C11** Suspicious-user/scammer reporting | IMPLEMENTED AND VERIFIED | [public/complaints.mjs](../public/complaints.mjs), [public/case.mjs][src-cd], [public/moderation.mjs][src-md] | [platform/complaints.mjs](../platform/complaints.mjs), [platform/api.mjs][src-rt] | `account_complaints`, `accounts`, `audit` | [O4](#o4) [B2](#b2) · [Moderation tests](../TEST_REPORT.md#moderation-accountability) | Signed-in users can file private, categorized allegations against an account reference and see the outcome. Authorized reviewers can dismiss or record a concern with a private note. API and browser tests verify validation, reporter privacy, department scope and audited decisions. Submissions and decisions leave the subject's account status unchanged. |
 | <a id="req-c12"></a>**C12** SOS access | IMPLEMENTED AND VERIFIED | [public/citizen.mjs][src-ct], [public/workspace.mjs][src-ws] | [platform/cases.mjs][src-ca], [platform/delivery.mjs][src-de] | `incident_cases`, `reports`, `notifications`, `case_requests` | [P5](#p5) [O6](#o6) [B1](#b1) | The dashboard opens a confirmation form that persists a critical SOS and receipt. Manual and GPS choices are supported. Neighbour notices require nearby visibility and verification. Official dispatch is unconfirmed. |
 
 ### D. Incident reporting
@@ -250,11 +250,11 @@ The audit has zero requirements classified as missing.
 
 ## 6. Partially implemented features
 
-The 37 partial rows are grouped below so a team can extend a working subsystem without rebuilding it. Section 4 gives the limitation and evidence for each ID.
+The 36 partial rows are grouped below. Section 4 gives the limitation and evidence for each ID.
 
 | Area | Partial requirements | Work that remains |
 |---|---|---|
-| Identity, oversight and abuse | A6, B1, B11, C11, E2 | Exercise configured CAPTCHA, establish recognized official credential checks, attribute moderation decisions and support account-targeted complaints. |
+| Identity, oversight and abuse | A6, B1, B11, E2 | Exercise configured CAPTCHA, establish recognized official credential checks and finish individual attribution for legacy board review. |
 | Dispatch and closure | E1, E3, E6, E12, E13, E14, H3, H4, H10 | Persistent team rosters, staff triage, evidence-linked resolution, arrival events and dispatcher removal policies remain open. |
 | Community alerts and operations | F3, F5, F9, H13, J10 | Refresh omitted views, support device enrolment and authenticated delivery receipts, verify device sound and vibration, and add service monitoring history. |
 | History, maps and locations | D13, G2, G3, G4, G12, H12 | Complete map legends and density analysis. Settle the authorized audience before widening responder visibility. |
@@ -435,7 +435,7 @@ The case map derives its estimates from the existing case detail response. Assig
 
 ## Closing summary
 
-**137 inspected · 98 implemented and verified · 0 implemented but unverified · 37 partial · 0 missing · 2 deferred.**
+**137 inspected · 99 implemented and verified · 0 implemented but unverified · 36 partial · 0 missing · 2 deferred.**
 
 E5, E7, E9, E15 and I4 moved from missing to verified for the local prototype. E4 and E11 moved from partial to verified on evidence of workload release and structured completion. G10 is verified for straight-line visualization of authorized case locations.
 

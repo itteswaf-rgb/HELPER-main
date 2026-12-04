@@ -1,4 +1,5 @@
 import {$,api,esc,a,panel,field,select,form,bind,toast,empty,date,click} from './ui.mjs';
+import {complaintQueue} from './complaints.mjs';
 // Extra Agency controls sections. The server checks every permission again.
 export async function moderation(has,refresh){
  const view=$('#view'),add=html=>view.insertAdjacentHTML('beforeend',html);
@@ -11,6 +12,7 @@ export async function moderation(has,refresh){
   add(panel('Human review requests',reviews.length?reviews.map(r=>'<div class="item">'+a('case/'+r.id,r.title)+' · '+esc(r.stage)+'<p>'+esc(r.body)+'</p><small>'+esc(date(r.created))+'</small></div>').join(''):empty('No open requests.'))+
   panel('Feedback and scam reports',feedback.length?feedback.map((f,i)=>'<div class="item"><span class="tag">'+esc(f.target)+' · '+f.rating+'/5</span><p>'+esc(f.body)+'</p><small>'+esc(f.author)+' · '+esc(date(f.created))+' · '+esc(f.status||'awaiting review')+'</small><p>'+a('case/'+f.report,'Open case')+'</p><details><summary>Review</summary>'+form('fb-'+i,select('Decision','decision',['upheld','dismissed'])+field('Review reason','note','text','','required minlength="3"'),'Save decision')+'</details></div>').join(''):empty('No feedback yet.')));
   feedback.forEach((f,i)=>bind('fb-'+i,async o=>{await api('staff/feedback',{...o,id:f.id});toast('Decision saved.');await refresh();}));
+  await complaintQueue(view);
  }
  if(has('announce')){const rows=await api('staff/announcements');add(panel('Announcement history',rows.length?rows.map(n=>'<div class="item"><span class="tag">'+esc(n.kind)+'</span><p>'+esc(n.body)+'</p><small>'+esc(n.area)+' · '+esc(n.author)+' · '+esc(date(n.created))+'</small></div>').join(''):empty('No announcements sent.')));}
  if(has('config')){
