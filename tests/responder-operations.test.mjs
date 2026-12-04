@@ -227,7 +227,7 @@ test('populated pre-milestone upgrade preserves original rows and timestamps acr
 test('fresh schema applies migration 0003 with no invented operational or classification records',()=>{
  const DB=openDatabase(),db=DB.raw;
  try{
-  assert.deepEqual(db.prepare('SELECT name FROM schema_migrations ORDER BY name').all().map(r=>r.name),['0001_platform.sql','0002_operations.sql','0003_responder_operations.sql']);
+  assert.deepEqual(db.prepare('SELECT name FROM schema_migrations ORDER BY name').all().map(r=>r.name),['0001_platform.sql','0002_operations.sql','0003_responder_operations.sql','0004_email_acceptance.sql']);
   for(const table of ['responder_work','responder_duty','work_handovers','case_confidence','current_case_assignments','responder_availability'])
    assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n,0);
   assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);

@@ -1,13 +1,50 @@
 import {uid,now,st,one,all,run,seal,open,demand} from './core.mjs';
+const maxEmailAttempts=8;
+const emailTimeoutMs=10000;
+const mailbox=/^[^\s<>@,]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
+const messageId=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+function resendConfig(env){
+ const key=env.RESEND_API_KEY,from=env.EMAIL_FROM;
+ if(typeof key!=='string'||!/^re_[a-zA-Z0-9_-]+$/.test(key))return null;
+ if(typeof from!=='string'||from.length>320||/[\x00-\x1f\x7f]/.test(from))return null;
+ const address=from.match(/^[^<>]+ <([^<>]+)>$/)?.[1]??from;
+ return mailbox.test(address)?{key,from}:null;
+}
+export function emailCapability(env){
+ return env.DEV_DELIVERY?'development':resendConfig(env)?'configured':'unconfigured';
+}
+function retryAfter(value,time){
+ if(!value)return 0;
+ if(/^\d+$/.test(value))return Number(value)*1000;
+ return Math.max(0,Date.parse(value)-time)||0;
+}
+async function sendEmail(env,row,to,text){
+ const config=resendConfig(env);
+ if(!config)return {state:'unconfigured'};
+ const response=await fetch('https://api.resend.com/emails',{
+   method:'POST',redirect:'error',signal:AbortSignal.timeout(emailTimeoutMs),
+   headers:{Authorization:'Bearer '+config.key,'Content-Type':'application/json','Idempotency-Key':row.id},
+   body:JSON.stringify({from:config.from,to:[to],subject:'HELPER notification',text})
+ });
+ if(response.ok){
+   const result=await response.json().catch(()=>null);
+   return {state:'accepted',providerId:typeof result?.id==='string'&&messageId.test(result.id)?result.id:null};
+ }
+ const conflict=response.status===409?await response.json().catch(()=>null):null;
+ const retry=response.status===408||response.status===429||response.status>=500||
+   conflict?.name==='concurrent_idempotent_requests';
+ if(!retry)return {state:'failed'};
+ return {state:'retry',delay:retryAfter(response.headers.get('Retry-After'),now())};
+}
+
 export async function enqueue(env,channel,recipient,text,ttl=86400000) {
   const t=now();return st(env.DB,'INSERT INTO delivery(id,channel,recipient_enc,body_enc,next_try,valid_until,created) VALUES(?,?,?,?,?,?,?)',uid(),channel,await seal(env,recipient),await seal(env,text),t,t+ttl,t);
 }
-async function send(env,channel,to,text){
+async function sendWithExistingAdapter(env,channel,to,text){
   if(env.DEV_DELIVERY) return env.DEV_DELIVERY.send(channel,to,text);
   let response;
-  if(channel==='email'&&env.RESEND_API_KEY&&env.EMAIL_FROM){
-    response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({from:env.EMAIL_FROM,to:[to],subject:'HELPER notification',text})});
-  }else if(channel==='sms'&&env.TWILIO_SID&&env.TWILIO_TOKEN&&env.TWILIO_FROM){
+  if(channel==='sms'&&env.TWILIO_SID&&env.TWILIO_TOKEN&&env.TWILIO_FROM){
     response=await fetch('https://api.twilio.com/2010-04-01/Accounts/'+encodeURIComponent(env.TWILIO_SID)+'/Messages.json',{method:'POST',headers:{Authorization:'Basic '+btoa(env.TWILIO_SID+':'+env.TWILIO_TOKEN)},body:new URLSearchParams({To:to,From:env.TWILIO_FROM,Body:text})});
   }else if(channel==='push'&&env.FCM_PROJECT&&env.FCM_ACCESS_TOKEN){
     response=await fetch('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(env.FCM_PROJECT)+'/messages:send',{method:'POST',headers:{Authorization:'Bearer '+env.FCM_ACCESS_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({message:{token:to,notification:{title:'HELPER',body:text}}})});
@@ -15,11 +52,35 @@ async function send(env,channel,to,text){
   if(!response.ok) throw Error('Provider rejected the request');return 'accepted';
 }
 export async function drain(env){
-  const t=now();const rows=await all(env.DB,"SELECT * FROM delivery WHERE state IN ('queued','retry','unconfigured','sending') AND next_try<=? AND valid_until>? ORDER BY created LIMIT 30",t,t);
+  const t=now();
+  await run(env.DB,"UPDATE delivery SET state='failed',lease=NULL WHERE channel='email' AND valid_until<=? AND state IN ('queued','retry','unconfigured','sending') AND (state<>'sending' OR next_try<=?)",t,t);
+  const rows=await all(env.DB,"SELECT * FROM delivery WHERE state IN ('queued','retry','unconfigured','sending') AND next_try<=? AND valid_until>? ORDER BY created LIMIT 30",t,t);
   await Promise.all(rows.map(async row=>{
     const lease=uid();const claim=await run(env.DB,"UPDATE delivery SET state='sending',lease=?,next_try=? WHERE id=? AND next_try<=? AND state IN ('queued','retry','unconfigured','sending')",lease,t+60000,row.id,t);if(!claim.meta.changes)return;
-    let state='retry';try{state=await send(env,row.channel,await open(env,row.recipient_enc),await open(env,row.body_enc));}catch{}
-    await run(env.DB,'UPDATE delivery SET state=?,attempts=attempts+1,next_try=?,lease=NULL WHERE id=? AND lease=?',state,t+Math.min(900000,15000*Math.pow(2,Math.min(6,row.attempts))),row.id,lease);
+    const isEmail=row.channel==='email';
+    let result={state:'retry'};
+    try{
+      const to=await open(env,row.recipient_enc),text=await open(env,row.body_enc);
+      if(isEmail&&row.valid_until<=now())result={state:'failed'};
+      else result=isEmail&&!env.DEV_DELIVERY
+        ?await sendEmail(env,row,to,text)
+        :{state:await sendWithExistingAdapter(env,row.channel,to,text)};
+    }catch{
+      // Network and transport errors can contain sensitive request data.
+    }
+    const backoff=Math.min(900000,15000*2**Math.min(6,row.attempts));
+    const notConfigured=isEmail&&result.state==='unconfigured';
+    const nextTry=(isEmail?now():t)+Math.max(backoff,result.delay||0,notConfigured?60000:0);
+    let state=result.state;
+    if(isEmail&&state==='retry'&&(row.attempts+1>=maxEmailAttempts||nextTry>=row.valid_until))state='failed';
+    const finish=st(env.DB,'UPDATE delivery SET state=?,attempts=attempts+?,next_try=?,lease=NULL WHERE id=? AND lease=?',
+      state,+!notConfigured,Number.isSafeInteger(nextTry)?nextTry:row.valid_until,row.id,lease);
+    if(result.providerId){
+      await env.DB.batch([
+        st(env.DB,'INSERT INTO email_acceptance(delivery_id,provider_message_id,accepted_at) SELECT id,?,? FROM delivery WHERE id=? AND lease=?',result.providerId,now(),row.id,lease),
+        finish
+      ]);
+    }else await finish.run();
   }));
 }
 export function wake(env,ctx){if(ctx?.waitUntil)ctx.waitUntil(drain(env).catch(()=>{}));}

@@ -3,6 +3,32 @@
 The Worker API integration suite runs directly against the Worker fetch handler, using real SQLite transactions, Web Crypto, production route handlers and disposable records. Email, SMS, CAPTCHA and object storage use explicit test adapters.
 
 
+## F7 email provider readiness · 4 December 2026
+
+The Resend adapter was exercised with mocked HTTP responses and disposable databases. The Windows development runner still writes messages to its local development mailbox, which the existing browser signup and sign-in tests use. Password reset currently uses a short-lived code. Email address verification also sends a verification link with the challenge and code in the URL fragment. Message bodies and recipients are encrypted in the queue. The adapter logs neither provider request nor response body. The development mailbox intentionally stores readable test messages, including these codes, and requires private local access.
+
+| State | Meaning |
+|---|---|
+| `development` | The local adapter recorded a fixture message. |
+| `unconfigured` | Email bindings are missing or malformed. The queue can reconsider the row while it remains valid. |
+| `retry` | A network or timeout error, HTTP 408, HTTP 429, a 5xx response or a concurrent idempotency request can be retried. The queue uses bounded exponential backoff and honors `Retry-After`. Retries stop at expiry or after eight attempts. |
+| `accepted` | Resend returned a successful HTTP response. A documented UUID returned in the response is stored with acceptance in the same transaction. Older rows and acknowledgements without a usable ID have no correlation record. |
+| `delivered` | Future verified event indicating that the recipient mail server accepted the message. Inbox placement and user reads remain separate. |
+| `bounced` | Future verified provider event indicating rejection by the recipient mail server. |
+| `failed` | The local queue stopped attempting after a permanent rejection, expiry or exhausted retries. A transport failure can leave the actual provider outcome unknown. A future provider failure event would require independent authentication. |
+
+Migration `0004_email_acceptance.sql` adds a table for provider IDs and acceptance timestamps. Existing migrations and queue rows are preserved. Metadata follows queue retention through the foreign key. The new adapter uses the queue row ID as the Resend idempotency key, blocks redirects and bounds the HTTP request with a ten-second timeout. Because Resend deduplicates matching requests for 24 hours, keep the sender and provider account stable while queued mail is in flight. [Resend idempotency](https://resend.com/docs/dashboard/emails/idempotency-keys)
+
+### Future Resend staging setup
+
+1. Provision a staging Worker, isolated D1 database, normal application bindings and a scheduled maintenance trigger. Apply repository migrations and keep the development adapter confined to local runs.
+2. Verify an owned sending domain or subdomain in Resend. Publish the SPF and DKIM DNS records supplied by Resend and wait for verification. Choose a sender address under that verified domain. [Domain verification](https://resend.com/docs/dashboard/domains/introduction)
+3. Set `RESEND_API_KEY` as a protected Worker secret with sending-only access where available. Set `EMAIL_FROM` as the matching sender binding, for example `HELPER <notify@mail.example.test>`, with the example domain replaced by the verified one. Keep keys and application secrets out of Git and logs. The capabilities response reports syntactic configuration only.
+4. With approved testing, restrict recipients to controlled staging mailboxes. Confirm verification and reset workflows, expiry, single-use codes, real mailbox receipt and provider failures. Keep tracking and request or body logging disabled for account codes and links.
+5. For confirmed delivery status, add an authenticated webhook that verifies the raw request body and signature using a separately protected Resend webhook signing secret. Validate replay timing, deduplicate events, correlate the provider ID, handle out-of-order events and retain only necessary metadata. The current Worker has no authenticated Resend webhook route. `delivered` and `bounced` are therefore definitions for future events. [Webhook verification](https://resend.com/docs/webhooks/verify-webhooks-requests) · [Resend delivery event](https://resend.com/docs/webhooks/event-types/email-delivered)
+
+The six F7 tests cover invalid configuration, local mailbox precedence and encrypted challenge content, provider acknowledgement, transient and permanent failures, redaction, retry and expiry limits, retention, and migration over a populated queue. Full commands are `npm.cmd test` and `npm.cmd run test:browser`. The Node suite passed 54 tests with zero failures or skips, including all six focused F7 tests. All five browser suites passed with zero failures or skips. F7 remains deferred for real mailbox delivery. No live provider, credential, domain or external recipient was used. [Focused tests](tests/email-delivery.test.mjs)
+
 ## G10 geographic route visualization · 4 December 2026
 
 Starting checkpoint `18b8df4`. The case detail map now renders a dashed straight-line estimate from each distinct valid, recent shared responder position to the current incident pin. Point markers represent the recorded endpoints. Route geometry is computed in the browser from the existing case response. G11 area centroids are aggregate statistics and serve a separate map.
