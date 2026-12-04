@@ -1,17 +1,134 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {spawn} from 'node:child_process';import {once} from 'node:events';
 import worker from '../worker.mjs';import {openDatabase,root,migrationFiles} from '../tools/local-db.mjs';import {backup,verify,restore} from '../tools/backup.mjs';import {drain} from '../platform/delivery.mjs';import {password,issueSession,now} from '../platform/core.mjs';
 import {startOfDhakaDay} from '../public/ui.mjs';
+import {seedGeography,day} from './geography-fixture.mjs';
+import {crc32} from 'node:zlib';
 const origin='https://helper.test',pw='Secret-test-password-21';
 const caseData={category:'Fire',title:'Smoke at the bus stand',area:'Mirpur',landmark:'Public stop',details:'Smoke reported near the public bus stand',visibility:'nearby',severity:'critical',anonymous:true};
 const temp=()=>fs.mkdtempSync(path.join(os.tmpdir(),'helper-ops-'));
-function rig(){
- const DB=openDatabase(),sent=[];const env={DB,APP_SECRET:'development fixture only '.repeat(2),DEV_DELIVERY:{send:(ch,to,text)=>{sent.push({ch,to,text});return 'development';}}};
+function rig(file){
+ const DB=openDatabase(file),sent=[];const env={DB,APP_SECRET:'development fixture only '.repeat(2),DEV_DELIVERY:{send:(ch,to,text)=>{sent.push({ch,to,text});return 'development';}}};
  async function api(route,o,who){const headers={'Content-Type':'application/json'};if(who)headers.Cookie=who.c;const r=await worker.fetch(new Request(origin+'/api/v2/'+route,{method:o===undefined?'GET':'POST',headers,body:o===undefined?undefined:JSON.stringify(o)}),env);return {s:r.status,b:await r.json()};}
  let n=0;async function user(role='citizen',dept=null,preferences={}){const i=++n,id='u'+i;DB.prepare("INSERT INTO accounts(id,name,email,phone,password,role,status,department,document_type,identity_ok,email_ok,phone_ok,preferences,created) VALUES(?,?,?,?,?,?,'active',?,'NID',1,1,1,?,?)").bind(id,'User '+i,id+'@helper.test','+88017100000'+String(i).padStart(2,'0'),await password(env,pw),role,dept,JSON.stringify({area:'Mirpur',...preferences}),now()).run();return {id,email:id+'@helper.test',c:(await issueSession(env,{id},'test',false)).cookie.split(';')[0]};}
  const count=(sql,...a)=>DB.prepare(sql).bind(...a).first().n;
  return {DB,env,api,user,sent,count};
 }
 const ok=async(p,status=200)=>{const r=await p;assert.equal(r.s,status,JSON.stringify(r.b));return r.b;};
+
+test('D9 public emergency directory returns its seeded dial number and restricts edits',async t=>{
+ const {DB,api,user}=rig();t.after(()=>DB.raw.close());
+ const resident=await user(),admin=await user('super_admin');
+ const entry=async()=>(await ok(api('directory'))).find(x=>x.id==='national-999');
+ assert.equal((await entry()).phone,'999');
+ const edit={...(await entry()),phone:'invalid'};
+ await ok(api('directory',edit),401);await ok(api('directory',edit,resident),403);
+ await ok(api('directory',edit,admin),400);assert.equal((await entry()).phone,'999');
+});
+
+test('G11 historical geography counts verified cases in scope and averages complete coordinate pairs',async t=>{
+ const {DB,api,user}=rig();t.after(()=>DB.raw.close());
+ const owner=await user(),fire=await user('supervisor','fire'),police=await user('agency_admin','police'),central=await user('super_admin');
+ seedGeography(DB.raw,owner.id,Date.now());
+ const areas=async u=>(await ok(api('staff/analytics',undefined,u))).areas
+  .map(x=>[x.area.toLowerCase(),x.total,x.lat,x.lon]).sort((a,b)=>a[0].localeCompare(b[0]));
+ assert.deepEqual(await areas(fire),[['badda',6,23.84,90.59],['kalshi',5,null,null]]);
+ assert.deepEqual(await areas(police),[['police area',5,20,80]]);
+ assert.deepEqual(await areas(central),[['badda',6,23.84,90.59],['kalshi',5,null,null],['police area',5,20,80],['tejgaon',5,24,89]]);
+});
+
+test('G11 rolling map uses its 28-day cohort, threshold and seven-day boundary',async t=>{
+ const {DB,api,user}=rig();t.after(()=>DB.raw.close());
+ const owner=await user(),fire=await user('supervisor','fire'),central=await user('super_admin');
+ const at=Date.now();t.mock.method(Date,'now',()=>at);seedGeography(DB.raw,owner.id,at);
+ DB.raw.prepare('UPDATE incident_cases SET created=? WHERE created=?').run(at+day,at-28*day-1);
+ const rows=await ok(api('risk',undefined,fire)),b=rows.find(x=>x.area.toLowerCase()==='badda');
+ assert.deepEqual(rows.map(x=>x.area.toLowerCase()).sort(),['badda','kalshi']);
+ assert.deepEqual([b.cases,b.lat,b.lon,b.recent,b.crime],[5,23.76,90.38,3,0]);
+ const k=rows.find(x=>x.area==='Kalshi');assert.deepEqual([k.lat,k.lon],[null,null]);
+ const all=await ok(api('risk',undefined,central)),tejgaon=all.find(x=>x.area==='Tejgaon');
+ assert.deepEqual([tejgaon.cases,tejgaon.lat,tejgaon.lon,tejgaon.crime],[5,24,89,1]);
+ t.mock.method(Date,'now',()=>at+1);
+ assert.ok(!(await ok(api('risk',undefined,fire))).some(x=>x.area.toLowerCase()==='badda'));
+});
+
+test('G11 both geographic endpoints enforce analytics permission, department scope and read-only access',async t=>{
+ const {DB,api,user}=rig();t.after(()=>DB.raw.close());
+ const resident=await user(),responder=await user('responder','fire'),desk=await user('supervisor','fire');
+ for(const route of ['staff/analytics','risk']){
+  await ok(api(route),401);await ok(api(route,undefined,resident),403);
+  await ok(api(route,undefined,responder),403);await ok(api(route,{},desk),405);
+ }
+ seedGeography(DB.raw,resident.id,now()-day);
+ for(const route of ['staff/analytics','risk']){
+  const result=await ok(api(route+'?department=police',undefined,desk));
+  const rows=route==='risk'?result:result.areas;
+  assert.ok(rows.length);assert.ok(!JSON.stringify(rows).includes('Police area'));
+  assert.ok(!JSON.stringify(rows).includes('Private fixture'));
+ }
+ DB.raw.exec("INSERT INTO role_rules VALUES('supervisor','analytics',0)");
+ for(const route of ['staff/analytics','risk'])await ok(api(route,undefined,desk),403);
+});
+
+const redPixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC','base64');
+function avatar(env,user,method='GET',body,query='',headers={}){
+ return worker.fetch(new Request(origin+'/api/v2/avatar'+query,{method,headers:{...(user?{Cookie:user.c}:{}),...headers},body}),env);
+}
+
+test('J3 avatar bytes and profile pointer survive reopening and remain scoped to the session owner',async t=>{
+ const file=path.join(temp(),'picture.sqlite'),{env,user,api}=rig(file);t.after(()=>env.DB.raw.close());
+ const owner=await user(),other=await user('super_admin');
+ assert.equal((await avatar(env,owner)).status,404);
+ assert.equal((await avatar(env,owner,'POST',redPixel)).status,200);
+ env.DB.raw.close();env.DB=openDatabase(file);
+ assert.equal((await ok(api('me',undefined,owner))).avatar,'/api/v2/avatar');
+ const response=await avatar(env,owner);assert.equal(response.status,200);
+ assert.equal(response.headers.get('content-type'),'image/png');assert.equal(response.headers.get('x-content-type-options'),'nosniff');
+ assert.equal(response.headers.get('cache-control'),'private, no-store');
+ assert.deepEqual(Buffer.from(await response.arrayBuffer()),redPixel);
+ assert.equal((await avatar(env,other,'GET',undefined,'?account='+owner.id)).status,404);
+ assert.equal((await ok(api('me',undefined,other))).avatar,null);
+ assert.equal((await avatar(env,null)).status,401);assert.equal((await avatar(env,null,'POST',redPixel)).status,401);
+ assert.equal((await avatar(env,owner,'POST',redPixel,'',{Origin:'https://other.test'})).status,403);
+ assert.equal((await avatar(env,owner,'DELETE')).status,405);
+ assert.equal((await avatar(env,other,'POST',redPixel,'?account='+owner.id)).status,200);
+ assert.equal(env.DB.raw.prepare('SELECT count(*) AS n FROM avatars').get().n,2);
+});
+
+test('J3 rejects unsupported, oversized and interrupted uploads without replacing a saved picture',async t=>{
+ const {env,user}=rig();t.after(()=>env.DB.raw.close());const owner=await user();
+ // A valid ancillary PNG text chunk puts the upload exactly on the inclusive limit.
+ const chunk=Buffer.alloc(128*1024-redPixel.length,0x61);
+ chunk.writeUInt32BE(chunk.length-12);chunk.write('tEXtComment\0',4,'ascii');
+ chunk.writeUInt32BE(crc32(chunk.subarray(4,-4)),chunk.length-4);
+ const exact=Buffer.concat([redPixel.subarray(0,-12),chunk,redPixel.subarray(-12)]);
+ assert.equal((await avatar(env,owner,'POST',exact)).status,200);
+ assert.deepEqual(Buffer.from(await (await avatar(env,owner)).arrayBuffer()),exact);
+ assert.equal((await avatar(env,owner,'POST',redPixel)).status,200);
+ for(const [file,code] of [[Buffer.from('Plain text'),415],[Buffer.alloc(0),415],[Buffer.alloc(128*1024+1),413],[redPixel.subarray(0,-12),415]]){
+  const response=await avatar(env,owner,'POST',file,'',{'Content-Type':'image/png'});
+  assert.equal(response.status,code);assert.ok((await response.json()).error);
+ }
+ assert.deepEqual(Buffer.from(await (await avatar(env,owner)).arrayBuffer()),redPixel);
+});
+
+test('J3 local D1 returns a byte-identical profile image through the authenticated Worker route',async t=>{
+ const {Miniflare}=await import('miniflare');
+ const mf=new Miniflare({workers:[{config:{name:'pictures',compatibilityDate:'2025-01-01',
+  manifest:{mainModule:'fixture.mjs',modules:{'fixture.mjs':{type:'esm',contents:'export default {fetch(){return new Response()}}'}}},
+  env:{DB:{type:'d1',id:'disposable'}}}}],resourcePersistencePath:temp(),cf:false,enableDevRegistry:false,telemetry:{enabled:false}});
+ t.after(()=>mf.dispose());
+ const {DB,env,user}=rig();t.after(()=>DB.raw.close());const owner=await user();
+ const d1=await mf.getD1Database('DB','pictures');
+ // Use the real migrated table definitions and a fresh fixture account/session.
+ for(const name of ['departments','accounts','sessions','avatars']){
+  await d1.prepare(DB.raw.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(name).sql).run();
+ }
+ await d1.prepare("INSERT INTO accounts(id,name,email,phone,password,status,document_type,created) VALUES(?,'Fixture','owner@helper.test','fixture','fixture','active','fixture',?)").bind(owner.id,now()).run();
+ const runtime={...env,DB:d1},session={c:(await issueSession(runtime,owner,'fixture',false)).cookie.split(';')[0]};
+ assert.equal((await avatar(runtime,session,'POST',redPixel)).status,200);
+ const response=await avatar(runtime,session);assert.equal(response.status,200);
+ assert.deepEqual(Buffer.from(await response.arrayBuffer()),redPixel);
+});
 
 test('a valid reconsideration reopens the case, closes active flags and preserves both decisions', async () => {
  const {api,user,DB}=rig();

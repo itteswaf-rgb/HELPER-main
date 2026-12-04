@@ -1,0 +1,133 @@
+import {after,before,test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {chromium} from 'playwright-core';
+import {openDatabase,root} from '../tools/local-db.mjs';
+import {issueSession} from '../platform/core.mjs';
+import {day,seedGeography} from './geography-fixture.mjs';
+
+const url='http://127.0.0.1:18996',tokens={},errors=[];
+let server,context,db;
+before(async()=>{
+ const data=fs.mkdtempSync(path.join(os.tmpdir(),'helper-audit-ui-'));
+ server=spawn(process.execPath,['--experimental-sqlite','tools/dev.mjs'],{cwd:root,
+  env:{...process.env,PORT:'18996',HELPER_DEV_DATA:data},stdio:['ignore','pipe','inherit']});
+ await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Fixture server stopped');})]);
+ const DB=openDatabase(path.join(data,'helper.sqlite'));db=DB.raw;
+ const env={DB,APP_SECRET:fs.readFileSync(path.join(data,'app.key'),'utf8')};
+ for(const [id,role,dept] of [['resident','citizen',null],['fire-desk','supervisor','fire'],['police-desk','supervisor','police']]){
+  db.prepare("INSERT INTO accounts(id,name,email,phone,password,status,role,department,document_type,created) VALUES(?,?,?,?,?,'active',?,?,'fixture',?)")
+   .run(id,id,id+'@example.test',id,'fixture',role,dept,Date.now());
+  tokens[id]=(await issueSession(env,{id},'audit-browser',false)).cookie.split(';')[0].slice('helper_session='.length);
+ }
+ const at=Date.now();seedGeography(db,'resident',at);
+ // Browser time advances as pages load. Exact 28-day and seven-day cutoffs are asserted with a fixed clock in Node.
+ db.prepare('UPDATE incident_cases SET created=created+? WHERE created=?').run(day,at-28*day);
+ context=await chromium.launchPersistentContext('',{executablePath:process.env.HELPER_BROWSER||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',viewport:{width:390,height:900}});
+ context.setDefaultTimeout(6500);
+ await context.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());
+ context.on('page',page=>page.on('pageerror',err=>errors.push(err.message)));
+});
+after(async()=>{try{await context?.close();}finally{db?.close();server?.kill();}assert.deepEqual(errors,[]);});
+async function visit(page,who,route){
+ await page.goto('about:blank');await context.clearCookies();
+ if(who)await context.addCookies([{url,name:'helper_session',value:tokens[who]}]);
+ await page.goto(url+route);
+}
+
+test('D9 Edge hands public and signed-in 999 activations to a recording protocol handler',async t=>{
+ const page=await context.newPage();t.after(()=>page.close());
+ const sink='https://dialer.test',received=[];
+ // Route the entire test-only origin inside Playwright. The handler has no telephony or external network access.
+ await page.route(sink+'/**',route=>{
+  const endpoint=new URL(route.request().url());
+  if(endpoint.pathname==='/received')received.push(endpoint.searchParams.get('uri'));
+  return route.fulfill({contentType:'text/html',body:endpoint.pathname==='/install'?
+   '<button>Install test dialer</button><script>document.querySelector("button").onclick=()=>navigator.registerProtocolHandler("tel",location.origin+"/received?uri=%s")</script>':'Recorded'});
+ });
+ const cdp=await context.newCDPSession(page);
+ await cdp.send('Page.setRPHRegistrationMode',{mode:'autoAccept'});
+ await page.goto(sink+'/install');await page.getByRole('button').click();
+ // Prove native browser protocol translation from the application origin using an EMPTY number first.
+ // A failed probe stops the test before any HELPER emergency link can be activated.
+ await page.route(url+'/dialer-probe',r=>r.fulfill({contentType:'text/html',body:'<a href="tel:">Probe empty number</a>'}));
+ await page.goto(url+'/dialer-probe');
+ async function handoff(link,uri,keyboard=false){
+  assert.equal(await link.getAttribute('href'),uri);
+  const n=received.length;
+  const navigation=page.waitForURL(u=>u.origin===sink&&u.pathname==='/received'&&u.searchParams.get('uri')===uri);
+  if(keyboard)await link.focus();
+  await Promise.all([navigation,keyboard?link.press('Enter'):link.click()]);
+  assert.deepEqual(received.slice(n),[uri]);
+ }
+ await handoff(page.getByRole('link'),'tel:');
+ await visit(page,null,'/');await handoff(page.locator('#contacts .call'),'tel:999');
+ await visit(page,null,'/directory.html');await handoff(page.locator('#entries a[href="tel:999"]'),'tel:999');
+ await visit(page,null,'/directory.html');await page.locator('.qg-launch').click();
+ await page.locator('#qg-panel select').selectOption('bn');await handoff(page.locator('.qg-call'),'tel:999',true);
+ await page.route('**/api/v2/directory',r=>r.fulfill({status:503,contentType:'application/json',body:'{"error":"Fixture outage"}'}),{times:1});
+ await visit(page,null,'/directory.html');await page.getByText(/The directory is unavailable/).waitFor();
+ await handoff(page.locator('.hotline'),'tel:999');
+ await visit(page,null,'/workspace.html#signin');await handoff(page.locator('.hotline'),'tel:999');
+ await visit(page,'resident','/workspace.html#services');await handoff(page.locator('#service-list a[href="tel:999"]'),'tel:999');
+ assert.deepEqual(received,['tel:',...Array(6).fill('tel:999')]);
+});
+
+test('G11 agency controls render scoped historical summaries and the rounded Leaflet centroid',async t=>{
+ const page=await context.newPage();t.after(()=>page.close());
+ for(const [who,area,total,lat,lon,crime] of [['fire-desk','Badda',6,23.76,90.38,0],['police-desk','Police area',5,20,80,5]]){
+  await visit(page,who,'/workspace.html#staff');
+  const history=page.locator('section').filter({has:page.getByRole('heading',{name:'Historical patterns',exact:true})});
+  await history.getByText(new RegExp(area+' · '+total+' verified reports','i')).waitFor();
+  const text=await history.innerText();assert.doesNotMatch(text,/Tejgaon/i);
+  if(who==='fire-desk'){assert.match(text,/Kalshi · 5 verified reports/i);assert.doesNotMatch(text,/Police area/i);}
+  else assert.doesNotMatch(text,/Kalshi|Badda/i);
+  const circle=page.locator('#riskmap path.leaflet-interactive');await circle.waitFor();assert.equal(await circle.count(),1);
+  const actual=await page.evaluate(async()=>{
+   const {state}=await import('/ui.mjs'),positions=[];
+   state.map.eachLayer(layer=>{if(layer instanceof L.Circle){const {lat,lng}=layer.getLatLng();positions.push([lat,lng]);}});
+   return positions;
+  });
+  assert.deepEqual(actual,[[lat,lon]]);await circle.click();
+  await page.locator('.leaflet-popup-content').getByText(new RegExp(area+' · '+crime+' verified crime reports','i')).waitFor();
+ }
+ await visit(page,'resident','/workspace.html#staff');await page.getByRole('heading',{name:'Agency workspace'}).waitFor();
+ assert.equal(await page.getByRole('heading',{name:'Historical patterns'}).count(),0);assert.equal(await page.locator('#riskmap').count(),0);
+});
+
+test('J3 Settings uploads, decodes, replaces and reloads owner-specific PNG and JPEG images',async t=>{
+ const page=await context.newPage();t.after(()=>page.close());
+ await visit(page,'resident','/workspace.html#settings');
+ const form=page.locator('#picture'),picture=form.getByAltText('Your profile picture');
+ await form.waitFor();assert.equal(await picture.count(),0);
+ async function imageFile(width,height,type,color){
+  const data=await page.evaluate(({width,height,type,color})=>{
+   const c=document.createElement('canvas');c.width=width;c.height=height;
+   const g=c.getContext('2d');g.fillStyle=color;g.fillRect(0,0,width,height);
+   return c.toDataURL(type).split(',')[1];
+  },{width,height,type,color});
+  return {name:'fixture.'+(type==='image/png'?'png':'jpg'),mimeType:type,buffer:Buffer.from(data,'base64')};
+ }
+ async function upload(file,expected){
+  await form.locator('input[type=file]').setInputFiles(file);
+  const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v2/avatar'&&r.request().method()==='POST');
+  await Promise.all([response.then(r=>assert.equal(r.status(),expected)),form.getByRole('button',{name:'Update picture'}).click()]);
+ }
+ async function displayed(file,width,height){
+  await page.waitForFunction(([w,h])=>{const i=document.querySelector('#picture img');return i?.complete&&i.naturalWidth===w&&i.naturalHeight===h;},[width,height]);
+  await picture.evaluate(i=>i.decode());const res=await page.request.get(url+'/api/v2/avatar');
+  assert.equal(res.headers()['content-type'],file.mimeType);assert.deepEqual(await res.body(),file.buffer);
+ }
+ const png=await imageFile(2,3,'image/png','red'),jpeg=await imageFile(4,2,'image/jpeg','blue');
+ await upload(png,200);await displayed(png,2,3);await page.reload();await displayed(png,2,3);
+ await upload(jpeg,200);await displayed(jpeg,4,2);
+ await upload({name:'invalid.png',mimeType:'image/png',buffer:Buffer.from('not an image')},415);
+ await form.getByRole('alert').getByText(/JPEG or PNG/).waitFor();await displayed(jpeg,4,2);await page.reload();await displayed(jpeg,4,2);
+ await visit(page,'fire-desk','/workspace.html#settings');await form.waitFor();assert.equal(await picture.count(),0);
+ await upload(png,200);await displayed(png,2,3);
+ await visit(page,'resident','/workspace.html#settings');await displayed(jpeg,4,2);
+});

@@ -2,6 +2,7 @@ import {Problem,demand,str,choice,uid,now,one,all,st,run,reply,open,need,central
 import {activate,createAccount,challenge} from './auth.mjs';
 import {enqueue,wake,notice,outward} from './delivery.mjs';
 import {classify,training} from './intelligence.mjs';
+import {areaCentroid} from './extras.mjs';
 const privileged=['super_admin','system_admin','agency_admin','supervisor'];
 export async function staffRoute(env,req,u,path,o,ctx){
  const db=env.DB,t=now(),p=new URL(req.url).searchParams;
@@ -65,7 +66,7 @@ export async function staffRoute(env,req,u,path,o,ctx){
   const base=' FROM incident_cases c JOIN reports r ON c.report_id=r.id WHERE '+where;
   const counts=await all(db,'SELECT r.category,count(*) AS total'+base+' GROUP BY r.category ORDER BY total DESC',...args);
   const trends=await all(db,"SELECT date(c.created/1000,'unixepoch') AS day,count(*) AS total"+base+' GROUP BY day ORDER BY day DESC LIMIT 90',...args);
-  const areas=await all(db,'SELECT r.area,count(*) AS total,round(avg(r.lat),2) AS lat,round(avg(r.lon),2) AS lon'+base+' AND c.verified=1 GROUP BY r.area HAVING count(*)>=5 ORDER BY total DESC LIMIT 30',...args);
+  const areas=await all(db,'SELECT r.area,count(*) AS total,'+areaCentroid+base+' AND c.verified=1 GROUP BY r.area COLLATE NOCASE HAVING count(*)>=5 ORDER BY total DESC,r.area COLLATE NOCASE LIMIT 30',...args);
   const response=await one(db,'SELECT avg(first_assignment-c.created) AS mean_ms,count(first_assignment) AS dispatched FROM incident_cases c LEFT JOIN (SELECT report,min(created) AS first_assignment FROM assignments GROUP BY report) a ON a.report=c.report_id WHERE '+where,...args);
   const flags=await all(db,'SELECT c.report_id AS id,a.flags,a.suggested,a.model FROM analysis a JOIN incident_cases c ON c.report_id=a.report WHERE '+where+" AND c.verified=0 AND a.flags<>'[]' ORDER BY c.changed DESC LIMIT 50",...args);
   const examples=await training(db);const test=examples.length>=30?examples.slice(0,Math.floor(examples.length/5)):[];const train=examples.slice(test.length);const hits=test.filter(x=>classify(x.details,train).category===x.category).length;

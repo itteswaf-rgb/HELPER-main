@@ -1,6 +1,6 @@
 # HELPER versus RESQ — feature gap audit
 
-**Updated 3 December 2026 · Windows local prototype · 137 requirements**
+**Updated 4 December 2026 · Windows local prototype · 137 requirements**
 
 ## 1. Executive summary
 
@@ -10,14 +10,14 @@ Dispatchers can now offer work to individuals or teams, see who accepted and fol
 
 | Classification | Requirements |
 |---|---:|
-| IMPLEMENTED AND VERIFIED | 90 |
-| IMPLEMENTED, NOT VERIFIED | 3 |
+| IMPLEMENTED AND VERIFIED | 93 |
+| IMPLEMENTED, NOT VERIFIED | 0 |
 | PARTIALLY IMPLEMENTED | 41 |
 | MISSING | 1 |
 | NOT APPLICABLE / DEFERRED | 2 |
 | **Total** | **137** |
 
-**Local verification, 3 December 2026.** All 39 Node tests, four browser suites and the additional CSV-import invocation passed with zero failures or skips. Five previously missing requirements and two related partial requirements now have functional regression evidence. The 2 December corrections to reconsideration and Dhaka date filtering also passed again. [Test results](../TEST_REPORT.md)
+**Local verification, 4 December 2026.** D9, G11 and J3 passed their API and browser checks. All 46 Node tests, five browser suites and the additional CSV-import invocation passed. The dedicated seven-test database compatibility rerun also passed. [Test results](../TEST_REPORT.md)
 
 **Scope.** The denominator is one row per bullet in the supplied A–J baseline. Repeated requirements in different sections, such as emergency contacts, remain separate rows. I also read Requirements Analysis §§2.1–2.10 of the original Group 09 report. Section 12 covers finer details and nonfunctional targets that the A–J list consolidates. Counts from the earlier project audit and results from historical test reports were not carried forward. The root already contained an audit, so this edition is in the `audit` directory. [Original RESQ engineering report](<C:/Users/user/Downloads/resq-software-engineering-main/resq-software-engineering-main/Mid_Final_Report_Section-G_Group-09.docx>) · [Earlier HELPER audit](../RESQ_HELPER_GAP_AUDIT.md)
 
@@ -119,7 +119,7 @@ File links trace the UI into its handler. The common API router and session guar
 | <a id="req-d6"></a>**D6** Photo and video evidence | IMPLEMENTED AND VERIFIED | [public/case.mjs][src-cd] | [platform/cases.mjs][src-ca], [platform/api.mjs][src-rt] | `evidence`, `case_history` | [P5](#p5) | Participants upload images/video and authorized users retrieve digest-checked private files. PNG and MP4 containers and an invalid file were exercised. Full decoding, malware screening, hosted storage and delayed failure recovery lack evidence. |
 | <a id="req-d7"></a>**D7** Number of people affected | IMPLEMENTED AND VERIFIED | [public/citizen.mjs][src-ct], [public/case.mjs][src-cd] | [platform/cases.mjs][src-ca] | `incident_cases` | [X2](#x2) | Optional integer count is range checked, stored and shown in case facts. An affected count of three round-tripped through the owner detail endpoint. |
 | <a id="req-d8"></a>**D8** Anonymous reporting | IMPLEMENTED AND VERIFIED | [public/citizen.mjs][src-ct], [public/case.mjs][src-cd] | [platform/cases.mjs][src-ca] | `incident_cases`, `reports`, `accounts` | [P5](#p5) [X12](#x12) | Authenticated users can withhold identity from nearby viewers. Staff with private case access can retrieve the reporter. The nearby response always excludes identity, including when the checkbox is cleared. |
-| <a id="req-d9"></a>**D9** Direct 999 calling | IMPLEMENTED, NOT VERIFIED | [public/workspace.html][src-wh], [public/directory.html][src-dh], [public/directory.mjs][src-di], [public/quick-guidance.mjs][src-qg] | [platform/directory.mjs][src-dr] | `service_directory` | [B1](#b1) | The workspace, widget and directory expose a tel:999 handoff. Edge verified the directory link. No device dialer handoff or emergency call was exercised. A dialer test double could cover handoff safely. |
+| <a id="req-d9"></a>**D9** Direct 999 calling | IMPLEMENTED AND VERIFIED | [public/workspace.html][src-wh], [public/directory.html][src-dh], [public/directory.mjs][src-di], [public/quick-guidance.mjs][src-qg] | [platform/directory.mjs][src-dr] | `service_directory` | [API tests](../tests/operations.test.mjs) · [Browser verification](../tests/audit-browser.mjs) | Edge activated six HELPER links and delivered the exact tel:999 URI to a recording browser protocol handler. This verifies the application handoff. Physical calling and carrier delivery remain untested. |
 | <a id="req-d10"></a>**D10** Citizen/responder communication | IMPLEMENTED AND VERIFIED | [public/case.mjs][src-cd] | [platform/cases.mjs][src-ca] | `messages`, `incident_cases`, `assignments`, `notifications` | [P5](#p5) [B1](#b1) | Owner and assigned responder exchange messages and reread the conversation. A nearby observer cannot read it. The browser submits and displays a private follow-up. |
 | <a id="req-d11"></a>**D11** Incident visibility on relevant maps | IMPLEMENTED AND VERIFIED | [public/citizen.mjs][src-ct], [public/case.mjs][src-cd] | [platform/cases.mjs][src-ca] | `incident_cases`, `reports`, `assignments` | [P5](#p5) [X14](#x14) | Authorized case detail shows precise pins. The nearby map displays only verified, community-visible cases in the user’s area, with rounded pins. An actual published marker appeared and was filterable. |
 | <a id="req-d12"></a>**D12** Response status tracking | IMPLEMENTED AND VERIFIED | [public/citizen.mjs][src-ct], [public/case.mjs][src-cd], [public/signin.mjs][src-si] | [platform/cases.mjs][src-ca], [platform/api.mjs][src-rt] | `incident_cases`, `case_history`, `notifications`, `reports` | [P5](#p5) [P8](#p8) [O1](#o1) | Assignment, response stages and resolution are reflected in detail/history. Receipt lookup discloses a limited current status. Atomic staff stage changes have failure and retry coverage. |
@@ -182,7 +182,7 @@ File links trace the UI into its handler. The common API router and session guar
 | <a id="req-g8"></a>**G8** Dynamic responder location updates | IMPLEMENTED AND VERIFIED | [public/case.mjs][src-cd], [public/citizen.mjs][src-ct], [public/workspace.mjs][src-ws] | [platform/cases.mjs][src-ca], [platform/api.mjs][src-rt], [platform/live.mjs][src-li] | `assignments`, `incident_cases` | [P5](#p5) | An assigned responder posts successive points. The reporter reads the newest and detail refreshes its marker. Stale or closed cases hide exact coordinates. No physical moving-device or hosted two-second guarantee was measured. |
 | <a id="req-g9"></a>**G9** Nearby incident awareness | IMPLEMENTED AND VERIFIED | [public/citizen.mjs][src-ct], [public/case.mjs][src-cd] | [platform/cases.mjs][src-ca] | `reports`, `incident_cases`, `accounts` | [P5](#p5) [X14](#x14) | The community layer is filtered to reviewed, opted-in incidents in the viewer’s saved area. The API strips private fields and rounds coordinates. Area is user-selected. |
 | <a id="req-g10"></a>**G10** Responder route visualization | MISSING | [public/citizen.mjs][src-ct], [public/case.mjs][src-cd], [public/services.mjs][src-sv] | [platform/cases.mjs][src-ca] | `assignments`, `reports` | No matching test | The map shows a point for incident and responder and can sort station distance. It has no route geometry, directions, breadcrumb trail or estimated path. Define an authorized viewer and a route source first. |
-| <a id="req-g11"></a>**G11** Geographic incident analysis | IMPLEMENTED, NOT VERIFIED | [public/staff.mjs][src-sf] | [platform/staff.mjs][src-st], [platform/extras.mjs][src-ex] | `reports`, `incident_cases` | [X10](#x10) (adjacent) | Staff analytics group verified cases by area and average coordinates with a minimum of five. The risk view uses a bounded history. No fixture checked multi-area cohort selection, centroids or geographic numerical accuracy. |
+| <a id="req-g11"></a>**G11** Geographic incident analysis | IMPLEMENTED AND VERIFIED | [public/staff.mjs][src-sf] | [platform/staff.mjs][src-st], [platform/extras.mjs][src-ex] | `reports`, `incident_cases` | [API tests](../tests/operations.test.mjs) · [Browser verification](../tests/audit-browser.mjs) | Case-insensitive area cohorts count verified cases within department scope. The five-report threshold and both historical and 28-day centroids were checked against known values. Edge rendered the expected map circle and omitted areas without valid coordinate pairs. |
 | <a id="req-g12"></a>**G12** Heatmaps | PARTIALLY IMPLEMENTED | [public/staff.mjs][src-sf] | [platform/extras.mjs][src-ex], [platform/staff.mjs][src-st] | `reports`, `incident_cases` | [O9](#o9) [B1](#b1) (adjacent) | Staff can draw fixed-radius circles around area averages with opacity based on crime count. This is a coarse area display. No incident density surface or user-facing heat layer was found. |
 
 ### H. Administrator and authority dashboards
@@ -227,7 +227,7 @@ File links trace the UI into its handler. The common API router and session guar
 |---|---|---|---|---|---|---|
 | <a id="req-j1"></a>**J1** Profile editing | IMPLEMENTED AND VERIFIED | [public/settings.mjs][src-se], [public/signin.mjs][src-si] | [platform/accounts.mjs][src-ac], [platform/auth.mjs][src-au], [platform/delivery.mjs][src-de] | `accounts`, `sessions`, `challenges`, `audit` | [X9](#x9) [X16](#x16) | Password-confirmed updates persist the name and new contact details. Changing contacts revokes existing sessions, returns the account to pending and requires fresh verification. Both fixture contacts were reverified. |
 | <a id="req-j2"></a>**J2** Password changes | IMPLEMENTED AND VERIFIED | [public/settings.mjs][src-se], [public/signin.mjs][src-si] | [platform/accounts.mjs][src-ac], [platform/auth.mjs][src-au], [platform/core.mjs][src-co] | `accounts`, `sessions`, `audit` | [X9](#x9) [P2](#p2) | Changing the password in a signed-in profile required the existing credential. The old session failed and a fresh password-plus-OTP sign-in succeeded. Recovery is separately verified. |
-| <a id="req-j3"></a>**J3** Profile pictures | IMPLEMENTED, NOT VERIFIED | [public/settings.mjs][src-se] | [platform/extras.mjs][src-ex], [platform/cases.mjs][src-ca], [platform/api.mjs][src-rt] | `avatars`, `accounts` | [B1](#b1) (adjacent) | Settings sends a file, the API validates PNG/JPEG up to 128 KiB and returns owner-scoped content with a private cache policy. No adequate avatar upload, reload and image-display check was found. |
+| <a id="req-j3"></a>**J3** Profile pictures | IMPLEMENTED AND VERIFIED | [public/settings.mjs][src-se] | [platform/extras.mjs][src-ex], [platform/cases.mjs][src-ca], [platform/api.mjs][src-rt] | `avatars`, `accounts` | [API tests](../tests/operations.test.mjs) · [Browser verification](../tests/audit-browser.mjs) | Settings uploaded, replaced, decoded and reloaded PNG and JPEG images in separate account sessions. API tests verified private reads, validation, database reopening and byte-identical local D1 responses. |
 | <a id="req-j4"></a>**J4** Session/device management | IMPLEMENTED AND VERIFIED | [public/settings.mjs][src-se], [public/signin.mjs][src-si] | [platform/accounts.mjs][src-ac], [platform/core.mjs][src-co], [platform/auth.mjs][src-au] | `sessions`, `accounts` | [P3](#p3) [X5](#x5) | List shows current and other unrevoked sessions with device strings and dates. Revocation invalidates the server-side session. Device identity is based on User-Agent. |
 | <a id="req-j5"></a>**J5** Account deletion | IMPLEMENTED AND VERIFIED | [public/settings.mjs][src-se] | [platform/accounts.mjs][src-ac] | `accounts`, `sessions`, `challenges`, `public_keys`, `contacts`, `notifications`, `avatars`, `alert_locations`, `location_shares`, `assignments`, `audit` | [P6](#p6) [O8](#o8) | Password plus DELETE erases login identity, credentials, active shares and session access. The last super admin is protected. Historical incident narratives, messages, media and audit records can remain. This is account closure and identity erasure. |
 | <a id="req-j6"></a>**J6** Anonymous reporting preferences | PARTIALLY IMPLEMENTED | [public/settings.mjs][src-se], [public/citizen.mjs][src-ct] | [platform/accounts.mjs][src-ac], [platform/cases.mjs][src-ca] | `accounts`, `incident_cases` | [P5](#p5) [X12](#x12) | The preference survives reload, preselects the form and changes the stored anonymous flag. Nearby projections always omit reporter identity. The off setting does not create a distinguishable community attribution mode. Define its meaning before changing privacy behavior. |
@@ -264,11 +264,7 @@ The 41 partial rows are grouped below so a team can extend a working subsystem w
 
 ## 7. Implemented but unverified features
 
-| ID | Available implementation | Smallest meaningful verification |
-|---|---|---|
-| D9 | Direct 999 dial link. B1 confirms the visible link and its destination. | Exercise application-to-dialer handoff with a test handler or controlled device. Do not place an emergency call to test the application. |
-| G11 | Staff geography queries group verified reports and average positions, with suppression below five reports. X10 checked daily/category totals. | Use multiple departments and areas on both sides of the threshold, including missing coordinates. Compare authorized results, counts and centroids with known fixtures. |
-| J3 | Profile picture upload has a bounded input, owner-keyed blob storage, private read handler and an image element. | Save a valid JPEG/PNG in the UI, reload it as its owner and check type, size and replacement behavior. Confirm another account only sees its own avatar. |
+All three rows previously in this category passed the 4 December verification. The requirement table records the evidence and scope for D9, G11 and J3.
 
 ## 8. Deferred and external integrations
 
@@ -301,21 +297,22 @@ Findings here come from authorization tests and source inspection. Where a risk 
 
 ## 10. Testing results
 
-**Environment.** Windows, Node 22.13.1, the local SQLite adapter and Edge through Playwright Core. The Node and browser fixtures use disposable data. The final package scripts run all four Node files and all four browser suites.
+**Environment.** Windows, Node 22.13.1, the local SQLite adapter and Edge through Playwright Core. The Node and browser fixtures use disposable data. The final package scripts run all four Node files and all five browser suites.
 
 | Run | Executed | Passed | Failed | Skipped / unable to run |
 |---|---:|---:|---:|---|
 | Existing platform Node file | 9 tests | 9 | 0 | 0 |
-| Operations Node file, including both new regressions | 13 tests | 13 | 0 | 0 |
+| Operations Node file, including seven D9/G11/J3 tests | 20 tests | 20 | 0 | 0 |
 | Existing guidance Node file | 3 tests | 3 | 0 | 0 |
 | New responder operations Node file | 14 tests | 14 | 0 | 0 |
 | Existing workspace, operations and public-guidance browser suites | 3 suites | 3 | 0 | 0 |
 | Integrated responder operations browser suite | 1 suite, 2 widths | 1 | 0 | 0 |
+| Audit browser suite for D9, G11 and J3 | 1 suite, 3 checks | 1 | 0 | 0 |
 | Optional CSV-import mode of the workspace browser suite | 1 invocation, 2 widths | 1 | 0 | 0 |
 | Original supplemental audit, before fixes (historical) | 18 checks | 16 | 2 | 0 |
 | Independent final checks: reviewer reconsideration/authorization, public withholding, authority rejection, Dhaka calendar/storage | 4 workflows | 4 | 0 | 0 |
 
-<a id="milestone-evidence"></a>**Milestone evidence, 3 December.** The new tests verified duty, decisions, races, handover rollback, private access before and after transfer, known metrics, classifier outputs, a fresh database and a populated upgrade. Edge verified the five capabilities, error recovery and fallback without a percentage. The earlier audit had 23 passing Node tests, rising to 25 after Z1/Z2. The current result is **39/39 Node tests, 4/4 browser suites and 1/1 additional CSV invocation**. Injected transaction failures are explicit rollback assertions. [Node tests](../tests/responder-operations.test.mjs) · [Browser workflow](../tests/responder-browser.mjs) · [Full results](../TEST_REPORT.md)
+<a id="milestone-evidence"></a>**Milestone evidence, 3 December.** The new tests verified duty, decisions, races, handover rollback, private access before and after transfer, known metrics, classifier outputs, a fresh database and a populated upgrade. Edge verified the five capabilities, error recovery and fallback without a percentage. The earlier audit had 23 passing Node tests, rising to 25 after Z1/Z2. The 3 December result was **39/39 Node tests, 4/4 browser suites and 1/1 additional CSV invocation**. Injected transaction failures are explicit rollback assertions. [Node tests](../tests/responder-operations.test.mjs) · [Browser workflow](../tests/responder-browser.mjs) · [Full results](../TEST_REPORT.md)
 
 **Final regression commands**
 
@@ -441,7 +438,7 @@ G10 is the outstanding missing requirement. The five former gaps now have implem
 
 ## Closing summary
 
-**137 inspected · 90 implemented and verified · 3 implemented but unverified · 41 partial · 1 missing · 2 deferred.**
+**137 inspected · 93 implemented and verified · 0 implemented but unverified · 41 partial · 1 missing · 2 deferred.**
 
 E5, E7, E9, E15 and I4 moved from missing to verified for the local prototype. E4 and E11 moved from partial to verified on evidence of workload release and structured completion. G10, responder route visualization, remains missing.
 

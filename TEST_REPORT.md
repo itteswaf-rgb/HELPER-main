@@ -129,3 +129,47 @@ The final commands were `npm.cmd test` and `npm.cmd run test:browser`. The optio
 **Changed files (19).** Persistence and server changes are `migrations/0003_responder_operations.sql`, `platform/api.mjs`, `platform/cases.mjs`, `platform/intelligence.mjs`, `platform/live.mjs`, `platform/responder-operations.mjs` and `platform/staff.mjs`. The browser changes are `public/case.mjs`, `public/citizen.mjs`, `public/performance.mjs`, `public/responder-operations.mjs`, `public/staff.mjs` and `public/workspace.mjs`. The test changes are `package.json`, `tests/responder-operations.test.mjs` and `tests/responder-browser.mjs`. The documentation changes are this report, [SRS completion](SRS_COMPLETION.md) and the [feature audit](audit/RESQ_HELPER_GAP_AUDIT.md).
 
 **Limits of this evidence.** The races and migrations ran against the project’s local SQLite adapter. Hosted D1, real dispatch, physical arrival, continuous presence and field performance were outside the test environment. The score is an uncalibrated model-relative value. The stored version identifies the classifier implementation. A representative labelled dataset would be needed to establish calibration.
+
+## D9, G11 and J3 verification · 4 December 2026
+
+The starting checkpoint was `570db1e`. D9 previously had a link assertion, G11 had adjacent analytics tests, and J3 had Settings navigation coverage. This run exercised the following user workflows through the existing application.
+
+| Requirement | Evidence and corrections |
+|---|---|
+| D9 · Direct 999 calling | A disposable Edge profile first passed an empty-number probe to a recording protocol handler. Six actual link activations then delivered exactly `tel:999` from the public board, directory entry, Bangla guidance, directory fallback during an API outage, signed-out workspace and signed-in services page. Keyboard activation was included. The handler recorded navigation only. The directory API test covered its public seeded number, unauthorized edits and invalid input. No D9 product code change was needed. |
+| G11 · Geographic incident analysis | At the checkpoint, differently capitalized area names fell below the historical threshold when counted separately. Independent latitude and longitude averages also plotted a centroid of (24.11, 90.15) for records with incomplete pins. Both queries now group consistently and average only complete in-range pairs. The historical fixture produced six Badda cases at (23.84, 90.59). The 28-day fixture produced five at (23.76, 90.38). Landmark-only cases counted toward area totals. Tests checked the five-case threshold, exact date boundaries, unverified cases, public-board exclusion, department isolation, central aggregation, read-only methods and revoked analytics permission. Edge checked actual Leaflet positions and popup counts in two staff sessions. |
+| J3 · Profile pictures | Settings uploaded, decoded, replaced and reloaded real PNG and JPEG files. A separate account saw its own image. The API retained the saved picture after invalid uploads and enforced the 128 KiB limit, including its exact boundary. Session and origin checks passed. An interrupted PNG had been accepted before its final chunk arrived. The upload now checks PNG chunk boundaries before replacing the row. The local D1 emulator returned BLOBs as number arrays, which the response constructor serialized to text. Explicit conversion to bytes restored exact image content. File-backed SQLite retained the picture and profile pointer after reopening. |
+
+**Regression results**
+
+| Suite or invocation | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Node platform | 9 | 0 | 0 |
+| Node operations, including seven new tests | 20 | 0 | 0 |
+| Node guidance | 3 | 0 | 0 |
+| Node responder operations | 14 | 0 | 0 |
+| Browser workspace | 1 suite | 0 | 0 |
+| Browser operations | 1 suite | 0 | 0 |
+| Browser bilingual guidance | 1 suite | 0 | 0 |
+| Browser responder operations | 1 suite | 0 | 0 |
+| Browser audit | 1 suite, 3 checks | 0 | 0 |
+| Additional browser CSV import | 1 invocation, 2 widths | 0 | 0 |
+| Database compatibility rerun, also included in the Node total | 7 tests | 0 | 0 |
+
+The focused API run against the checkpoint had three passes and four failures, covering the two geographic defects, interrupted upload and D1 byte serialization. The first browser run confirmed D9, reproduced the missing historical area and exposed an ambiguous test selector for the picture submit button. Selecting the named **Update picture** button corrected the fixture. The final full runs passed 46 Node tests and five browser suites. The database rerun covered fresh migration 0003, populated and legacy upgrades, repeated startup, backup/restore, picture persistence and D1 binary compatibility. All used disposable data. The schema and migration files required no changes.
+
+**Commands executed in PowerShell**
+
+```powershell
+node --experimental-sqlite --test --test-name-pattern='^(D9|G11|J3)' tests/operations.test.mjs
+node --experimental-sqlite --test tests/audit-browser.mjs
+npm.cmd test
+npm.cmd run test:browser
+node --experimental-sqlite --test --test-name-pattern='^(upgrade backs|migration:|backup and restore:|populated pre-milestone|fresh schema|J3 avatar bytes|J3 local D1)' tests/platform.test.mjs tests/operations.test.mjs tests/responder-operations.test.mjs
+# Separate process for the optional CSV invocation
+$env:HELPER_TEST_IMPORT_ONLY='1'
+$env:HELPER_TEST_PORT='18994'
+node --experimental-sqlite tests/browser.mjs
+```
+
+The D9 evidence ends at protocol handling. G11 validates the aggregation and display on known inputs. J3 validates the tested image containers and browser decoding. Physical emergency calling, predictive accuracy and hosted D1 deployment were outside this run. [API and database tests](tests/operations.test.mjs) · [Browser tests](tests/audit-browser.mjs) · [Geographic fixtures](tests/geography-fixture.mjs)
