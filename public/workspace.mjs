@@ -6,7 +6,8 @@ import {detail} from './case.mjs';
 import {settings} from './settings.mjs';
 import {staff} from './staff.mjs';
 import {services} from './services.mjs';
-let timer,source,busy=false,lastNotice=null;
+import {essentialAlert,notificationBatch} from './notification-policy.mjs';
+let timer,source,busy=false,lastNotice=null,lastOrdinary=-Infinity,pending=[];
 function chrome(route){
  const u=state.user,theme=u?.preferences.theme||'system';
  document.documentElement.lang=u?.preferences.lang||'en';
@@ -32,7 +33,7 @@ async function route(){
  state.epoch++;state.refresh=null;
  const parts=location.hash.slice(1).split('/'),page=parts[0]||'home';chrome(page);
  try{
-  if(page==='logout'){await api('auth/logout',{});state.user=null;foregroundLocation();clearInterval(timer);timer=null;source?.close();navTo('signin');return;}
+  if(page==='logout'){await api('auth/logout',{});state.user=null;foregroundLocation();clearInterval(timer);timer=null;source?.close();lastNotice=null;lastOrdinary=-Infinity;pending=[];navTo('signin');return;}
   if(!state.user||['verify','resend','forgot','receipt'].includes(page)){
    await authscreen(['signin','register','verify','forgot','resend','receipt'].includes(page)?page:'signin',parts);return;
   }
@@ -54,26 +55,44 @@ async function route(){
   else show(title('Could not open this page')+'<p class="error">'+esc(e.message)+'</p>'+a('home','Return to overview'));
  }
 }
+function presentAlerts(alerts,preferences){
+ const first=alerts[0],urgent=essentialAlert(first);
+ const message=alerts.length===1?first.body:urgent
+  ?first.body+' · '+(alerts.length-1)+' '+tr('more essential alerts in Notifications','টি অতিরিক্ত জরুরি সতর্কতা বিজ্ঞপ্তিতে আছে')
+  :tr('New notifications','নতুন বিজ্ঞপ্তি')+' · '+alerts.length;
+ toast(message);
+ if(!matchMedia('(prefers-reduced-motion:reduce)').matches)window.Motion?.animate?.($('#toast'),{opacity:[0.4,1]},{duration:0.15});
+ if(preferences.web&&'Notification' in window&&Notification.permission==='granted')
+  new Notification('HELPER',{body:tr('Open HELPER to view new notifications.','নতুন বিজ্ঞপ্তি দেখতে HELPER খুলুন।')});
+ const sound=preferences.categoryAlerts?.[first.category]||preferences;
+ playTone(preferences.siren&&urgent?'siren':sound.tone);
+ if(sound.vibration==='short'||sound.vibration==='long')navigator.vibrate?.(sound.vibration==='short'?100:[150,80,150]);
+}
 async function refresh(){
- if(!state.user||document.hidden||busy)return;busy=true;
+ if(!state.user||document.hidden||busy)return;
+ busy=true;
+ const userId=state.user.id;
  try{
-  await state.refresh?.();
-  const newer=await api('notifications?after='+(lastNotice||0));
-  if(newer.length){
-   const first=newer[0],p=state.user.preferences,urgent=first.kind==='sos';
-   const critical=first.kind==='nearby'||first.body.includes('critical');
-   const nearby=['nearby','Curfew','Evacuation','Emergency warning','Safety tip','Announcement'].includes(first.kind);
-   if(lastNotice!==null&&first.id>lastNotice&&(urgent||first.kind==='security'||(p.mode!=='silent'&&(p.mode!=='critical'||critical)&&(p.mode!=='nearby'||nearby)))){
-    toast(first.body);
-    if(!matchMedia('(prefers-reduced-motion:reduce)').matches)window.Motion?.animate?.($('#toast'),{opacity:[0.4,1]},{duration:0.15});
-    if(p.web&&'Notification' in window&&Notification.permission==='granted')new Notification('HELPER',{body:first.body});
-    const custom=Object.entries(p.categoryAlerts||{}).find(([k])=>first.body.includes(k))?.[1]||p;
-    playTone(p.siren&&(urgent||first.kind==='Emergency warning')?'siren':custom.tone);
-    if(custom.vibration==='short'||custom.vibration==='long')navigator.vibrate?.(custom.vibration==='short'?100:[150,80,150]);
-   }
-   lastNotice=first.id;
-  }else if(lastNotice===null)lastNotice=0;
+  if(lastNotice===null){
+   const recent=await api('notifications');
+   if(state.user?.id!==userId)return;
+   lastNotice=recent[0]?.id??0;
+  }else{
+   let page;
+   do{
+    page=await api('notifications?stream=1&after='+lastNotice);
+    if(state.user?.id!==userId)return;
+    if(page.length){pending.push(...page);lastNotice=page.at(-1).id;}
+   }while(page.length===100);
+  }
  }catch{}finally{busy=false;}
+ if(state.user?.id===userId){
+  const preferences=state.user.preferences;
+  const batch=notificationBatch(pending,preferences,lastOrdinary,Date.now(),(state.cap.alertCooldown??20)*1000);
+  pending=batch.remaining;lastOrdinary=batch.lastOrdinary;
+  if(batch.show.length)presentAlerts(batch.show,preferences);
+  try{await state.refresh?.();}catch{}
+ }
 }
 
 let geoWatch=null,positionSent=0,audio;

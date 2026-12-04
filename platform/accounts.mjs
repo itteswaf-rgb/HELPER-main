@@ -1,6 +1,29 @@
 import {Problem,demand,str,choice,uid,now,one,all,st,run,reply,seal,open,password,publicUser,prefs,audit,email,phone,perms,allowed,throttle} from './core.mjs';
 import {totpSecret,totpCode,challenge} from './auth.mjs';
 import {wake} from './delivery.mjs';
+import {emergencyCategories} from './intelligence.mjs';
+import {alertSeverities} from '../public/notification-policy.mjs';
+async function visibleNotifications(db,u,{after=0,before=Number.MAX_SAFE_INTEGER,ascending=false,limit=100}={}){
+ const queue=await allowed(db,u,'case_queue'),assigned=await allowed(db,u,'case_assigned');
+ const rows=await all(db,`SELECT n.id,n.report,n.kind,n.body,n.created,n.seen,r.category,i.severity,i.sos,
+  (i.owner=n.account) AS own,
+  (i.owner=n.account OR (? AND (? OR i.department=?)) OR (? AND i.department=? AND EXISTS(
+    SELECT 1 FROM current_case_assignments a WHERE a.report=n.report AND a.responder=n.account))
+   OR (i.verified=1 AND i.visibility='nearby' AND r.area=? COLLATE NOCASE)) AS visible
+  FROM notifications n LEFT JOIN incident_cases i ON i.report_id=n.report LEFT JOIN reports r ON r.id=i.report_id
+  WHERE n.account=? AND n.id>? AND n.id<? ORDER BY n.id `+(ascending?'ASC':'DESC')+' LIMIT ?',
+  +queue,+['super_admin','system_admin'].includes(u.role),u.department,+assigned,u.department,prefs(u).area||'',u.id,after,before,limit);
+ return rows.map(({visible,category,severity,sos,own,...notice})=>{
+  if(notice.report&&!visible){
+   const actionable=['assignment','handover'].includes(notice.kind);
+   return {...notice,report:null,body:actionable?notice.body:'You have a case notification. Open HELPER to review available updates.'};
+  }
+  if(notice.kind==='case'&&!own&&visible&&sos)return {...notice,kind:'sos',category,severity};
+  if((notice.kind==='case'&&!own||['nearby','sos'].includes(notice.kind))&&visible)return {...notice,category,severity:notice.kind==='nearby'?'critical':severity};
+  if(['Safety tip','Announcement'].includes(notice.kind))return {...notice,severity:'routine'};
+  return notice;
+ });
+}
 // The signed-in person's own records. Passwords, identity documents, secrets and other people's contact details are excluded.
 async function exportData(db,u){
  const mine=(sql)=>all(db,sql,u.id);const {permissions,...profile}=publicUser(u);
@@ -11,13 +34,18 @@ async function exportData(db,u){
   messages:await all(db,'SELECT m.report,CASE WHEN m.sender=? THEN \'you\' ELSE \'other participant\' END AS sender,m.body,m.created FROM messages m JOIN incident_cases c ON c.report_id=m.report WHERE c.owner=? ORDER BY m.id',u.id,u.id),
   evidence:await mine('SELECT e.report,e.mime,e.size,e.created FROM evidence e JOIN incident_cases c ON c.report_id=e.report WHERE c.owner=? ORDER BY e.created'),
   feedback:await mine('SELECT report,target,rating,body,created FROM feedback WHERE author=? ORDER BY created'),
-  notifications:await mine('SELECT report,kind,body,created,seen FROM notifications WHERE account=? ORDER BY id')};
+  notifications:(await visibleNotifications(db,u,{ascending:true,limit:-1})).map(({report,kind,body,created,seen})=>({report,kind,body,created,seen}))};
 }
 export async function accountAction(req,env,u,path,o,ctx){
  const db=env.DB,t=now();
  if(path==='me'&&req.method==='GET'){const permissions=[];for(const p of perms[u.role])if(await allowed(db,u,p))permissions.push(p);return reply({...publicUser(u),permissions});}
  if(path==='preferences'){
   const p={...prefs(u)};for(const [k,values] of Object.entries({theme:['system','light','dark'],lang:['en','bn'],mode:['all','critical','nearby','silent'],visibility:['authority','nearby'],location:['report','off','always'],tone:['default','soft','siren'],vibration:['off','short','long']}))if(o[k]!=null)p[k]=choice(o[k],values,k);
+  for(const [key,values] of Object.entries({alertCategories:emergencyCategories,alertSeverities})){
+   if(o[key]===undefined)continue;
+   demand(Array.isArray(o[key])&&o[key].length<=values.length&&o[key].every(value=>values.includes(value)),400,'Invalid notification filters.');
+   p[key]=[...new Set(o[key])];
+  }
   if(o.area!=null)p.area=str(o,'area',0,80);
   for(const k of ['anonymous','notifyContacts','sms','email','web','siren'])if(o[k]!=null){demand(typeof o[k]==='boolean',400,'Invalid preference.');p[k]=o[k];}
   if(o.categoryAlert){const v=o.categoryAlert;const cat=choice(v.category,['Fire','Crime','Medical Emergency','Accident','Natural Disaster','Other Critical Emergencies'],'category');p.categoryAlerts={...p.categoryAlerts,[cat]:{tone:choice(v.tone,['default','soft','siren'],'tone'),vibration:choice(v.vibration,['off','short','long'],'vibration')}};}
@@ -32,7 +60,11 @@ export async function accountAction(req,env,u,path,o,ctx){
   const values=[str(o,'name',2,100),phone(o.phone),o.trusted?1:0];if(o.id){const r=await run(db,'UPDATE contacts SET name=?,phone=?,trusted=? WHERE id=? AND owner=?',...values,str(o,'id'),u.id);demand(r.meta.changes,404,'Contact unavailable.');}else{demand((await one(db,'SELECT count(*) AS n FROM contacts WHERE owner=?',u.id)).n<20,409,'Contact limit reached.');await run(db,'INSERT INTO contacts(id,owner,name,phone,trusted) VALUES(?,?,?,?,?)',uid(),u.id,...values);}return reply({saved:true});
  }
  if(path==='notifications'){
-  if(req.method==='GET'){const q=new URL(req.url).searchParams;return reply(await all(db,'SELECT id,report,kind,body,created,seen FROM notifications WHERE account=? AND id>? AND id<? ORDER BY id DESC LIMIT 100',u.id,Number(q.get('after'))||0,Number(q.get('before'))||Number.MAX_SAFE_INTEGER));}
+  if(req.method==='GET'){
+   const q=new URL(req.url).searchParams,after=Number(q.get('after'))||0,before=Number(q.get('before'))||Number.MAX_SAFE_INTEGER;
+   const ascending=q.get('stream')==='1';
+   return reply(await visibleNotifications(db,u,{after,before,ascending}));
+  }
   if(o.all===true){demand(Number.isSafeInteger(o.through),400,'Invalid notification range.');await run(db,'UPDATE notifications SET seen=1 WHERE account=? AND id<=?',u.id,o.through);return reply({saved:true});}
   await run(db,'UPDATE notifications SET seen=1 WHERE account=? AND id=?',u.id,o.id);return reply({saved:true});
  }

@@ -1,4 +1,5 @@
-import {uid,now,st,one,all,run,seal,open,demand} from './core.mjs';
+import {uid,now,st,one,all,run,seal,open,demand,allowed,central,prefs} from './core.mjs';
+import {wantsAlert} from '../public/notification-policy.mjs';
 const maxEmailAttempts=8;
 const emailTimeoutMs=10000;
 const mailbox=/^[^\s<>@,]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/i;
@@ -121,11 +122,17 @@ export async function drain(env){
 }
 export function wake(env,ctx){if(ctx?.waitUntil)ctx.waitUntil(drain(env).catch(()=>{}));}
 export const notice=(db,user,report,kind,text)=>st(db,'INSERT INTO notifications(account,report,kind,body,created) VALUES(?,?,?,?,?)',user,report,kind,text,now());
-// Queue opted-in external channels for community recipients. Only an SOS overrides silent mode.
-export async function outward(env,users,text,{override=false,critical=false}={}){
+async function channelWrites(env,u,text){
+  const p=prefs(u),writes=[];
+  if(p.sms===true)writes.push(await enqueue(env,'sms',u.phone,smsNotice));
+  if(p.email===true)writes.push(await enqueue(env,'email',u.email,text));
+  if(p.pushToken)writes.push(await enqueue(env,'push',p.pushToken,text));
+  return writes;
+}
+// Callers provide the authorized, preference-filtered audience. Channel opt-ins remain independent.
+export async function outward(env,users,text){
   let statements=[];
-  for(const u of users){const p=JSON.parse(u.preferences||'{}');if(!override&&(p.mode==='silent'||(p.mode==='critical'&&!critical)))continue;
-    if(p.sms)statements.push(await enqueue(env,'sms',u.phone,smsNotice));if(p.email)statements.push(await enqueue(env,'email',u.email,text));if(p.pushToken)statements.push(await enqueue(env,'push',p.pushToken,text));
+  for(const u of users){statements.push(...await channelWrites(env,u,text));
     if(statements.length>=90){await env.DB.batch(statements);statements=[];}}
   if(statements.length)await env.DB.batch(statements);
 }
@@ -141,7 +148,19 @@ export async function dispatchIncident(env,id){
   const text=(c.sos?'SOS request':'Incident')+' · '+c.severity+' · '+c.category+' · '+c.area;
   const staff=await all(env.DB,"SELECT * FROM accounts WHERE status='active' AND (role IN ('super_admin','system_admin') OR (role IN ('responder','supervisor','agency_admin') AND department=?))",c.department);
   const owner=await one(env.DB,'SELECT * FROM accounts WHERE id=?',c.owner);
-  const statements=[st(env.DB,'INSERT INTO case_delivery_ledger(report) VALUES(?)',id)];for(const u of staff){statements.push(notice(env.DB,u.id,id,'case',text));const p=JSON.parse(u.preferences);if(c.sos||p.mode!=='silent'){if(p.sms)statements.push(await enqueue(env,'sms',u.phone,smsNotice));if(p.email)statements.push(await enqueue(env,'email',u.email,text));if(p.pushToken)statements.push(await enqueue(env,'push',p.pushToken,text));}}
+  const statements=[st(env.DB,'INSERT INTO case_delivery_ledger(report) VALUES(?)',id)];
+  const urgent=c.sos||c.severity==='critical';
+  for(const u of staff){
+    const desk=await allowed(env.DB,u,'case_queue')&&(central(u)||u.department===c.department);
+    if(!desk&&!(u.role==='responder'&&await allowed(env.DB,u,'case_assigned')))continue;
+    const kind=desk?'case':urgent?'duty-critical':'duty';
+    const summary=desk?text:urgent?'An urgent incident is in your department queue.':'An incident is in your department queue.';
+    const subscribed=wantsAlert(prefs(u),{kind:c.sos?'sos':'case',category:c.category,severity:c.severity});
+    if(desk||subscribed)statements.push(notice(env.DB,u.id,desk?id:null,kind,summary));
+    if(subscribed){
+      statements.push(...await channelWrites(env,u,summary));
+    }
+  }
   if(JSON.parse(owner.preferences).notifyContacts===true){
     const contacts=await all(env.DB,'SELECT DISTINCT phone FROM contacts WHERE owner=? AND trusted=1',owner.id);
     for(const contact of contacts)statements.push(await enqueue(env,'sms',contact.phone,contactNotice,900000));

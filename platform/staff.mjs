@@ -2,6 +2,7 @@ import {Problem,demand,str,choice,uid,now,one,all,st,run,reply,open,need,central
 import {activate,createAccount,challenge} from './auth.mjs';
 import {enqueue,wake,notice,outward} from './delivery.mjs';
 import {classify,training} from './intelligence.mjs';
+import {essentialAlert} from '../public/notification-policy.mjs';
 import {areaCentroid} from './extras.mjs';
 const privileged=['super_admin','system_admin','agency_admin','supervisor'];
 export async function staffRoute(env,req,u,path,o,ctx){
@@ -33,8 +34,12 @@ export async function staffRoute(env,req,u,path,o,ctx){
  if(path==='announce'){
   await need(db,u,'announce');const area=str(o,'area',2,80),body=str(o,'body',5,1200),kind=choice(o.kind,['Safety tip','Announcement','Curfew','Evacuation','Emergency warning'],'announcement');const id=uid();
   const geo=o.bounds;let filter="json_extract(preferences,'$.area')=? COLLATE NOCASE",params=[area];if(geo){demand(Array.isArray(geo)&&geo.length===4&&geo.every(Number.isFinite)&&geo[0]>=-90&&geo[2]<=90&&geo[1]>=-180&&geo[3]<=180&&geo[0]<geo[2]&&geo[1]<geo[3],400,'Invalid geographical boundary.');filter='id IN (SELECT account FROM alert_locations WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ? AND updated>?)';params=[geo[0],geo[2],geo[1],geo[3],now()-86400000];}
+  if(!essentialAlert({kind})){
+   filter+=" AND coalesce(json_extract(preferences,'$.mode'),'all') NOT IN ('silent','critical')"+
+    " AND (coalesce(json_type(preferences,'$.alertSeverities'),'')<>'array' OR EXISTS(SELECT 1 FROM json_each(preferences,'$.alertSeverities') WHERE value='routine'))";
+  }
   const outside=await all(db,"SELECT * FROM accounts WHERE status='active' AND "+filter,...params);
-  await db.batch([st(db,'INSERT INTO announcements VALUES(?,?,?,?,?,?)',id,u.id,kind,area,body,t),st(db,"INSERT INTO notifications(account,kind,body,created) SELECT id,?,?,? FROM accounts WHERE status='active' AND "+filter,kind,body,t,...params),audit(db,u,'announcement',id,area)]);await outward(env,outside,'HELPER '+kind+' ('+area+'): '+body,{critical:['Evacuation','Emergency warning','Curfew'].includes(kind)});return reply({id,recipients:outside.length},201);
+  await db.batch([st(db,'INSERT INTO announcements VALUES(?,?,?,?,?,?)',id,u.id,kind,area,body,t),st(db,"INSERT INTO notifications(account,kind,body,created) SELECT id,?,?,? FROM accounts WHERE status='active' AND "+filter,kind,body,t,...params),audit(db,u,'announcement',id,area)]);await outward(env,outside,'HELPER '+kind+' ('+area+'): '+body);wake(env,ctx);return reply({id,recipients:outside.length},201);
  }
  if(path==='audit'){await need(db,u,'audit');const before=Math.floor(Number(p.get('before')))||Number.MAX_SAFE_INTEGER;return reply(await all(db,'SELECT * FROM audit WHERE id<? ORDER BY id DESC LIMIT 100',before));}
  if(path==='announcements'){await need(db,u,'announce');return reply(await all(db,'SELECT n.id,n.kind,n.area,n.body,n.created,a.name AS author FROM announcements n JOIN accounts a ON a.id=n.author WHERE ? OR a.department=? ORDER BY n.created DESC LIMIT 100',+central(u),u.department));}
@@ -59,7 +64,9 @@ export async function staffRoute(env,req,u,path,o,ctx){
   await need(db,u,'config');if(req.method==='GET')return reply({settings:await all(db,'SELECT * FROM platform_config'),departments:await all(db,'SELECT * FROM departments'),rules:await all(db,'SELECT * FROM role_rules')});
   if(o.permission){await need(db,u,'grant');demand(perms[o.role]?.includes(o.permission)&&o.role!=='super_admin',400,'Invalid role permission.');await db.batch([st(db,'INSERT OR REPLACE INTO role_rules VALUES(?,?,?)',o.role,o.permission,o.enabled?1:0),audit(db,u,'permission',o.role,o.permission)]);}
   else if(o.department){await db.batch([st(db,'UPDATE departments SET name=? WHERE id=?',str(o,'name',2,100),str(o,'department')),audit(db,u,'department_name',o.department)]);}
-  else{const name=choice(o.name,['retention_days','inactive_days','alert_interval_seconds'],'setting');demand(Number.isInteger(o.value)&&o.value>=(name==='alert_interval_seconds'?2:30)&&o.value<=(name==='alert_interval_seconds'?60:3650),400,'Choose 30–3650 days or 2–60 seconds.');await db.batch([st(db,'INSERT OR REPLACE INTO platform_config VALUES(?,?)',name,String(o.value)),audit(db,u,'config',name,String(o.value))]);}return reply({saved:true});
+  else{const name=choice(o.name,['retention_days','inactive_days','alert_interval_seconds','alert_cooldown_seconds'],'setting');
+   const [min,max]=name==='alert_cooldown_seconds'?[0,300]:name==='alert_interval_seconds'?[2,60]:[30,3650];
+   demand(Number.isInteger(o.value)&&o.value>=min&&o.value<=max,400,'Choose a value from '+min+' to '+max+'.');await db.batch([st(db,'INSERT OR REPLACE INTO platform_config VALUES(?,?)',name,String(o.value)),audit(db,u,'config',name,String(o.value))]);}return reply({saved:true});
  }
  if(path==='analytics'){
   await need(db,u,'analytics');const where=central(u)?'1=1':'c.department=?';const args=central(u)?[]:[u.department];

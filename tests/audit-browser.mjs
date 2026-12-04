@@ -10,6 +10,44 @@ import {openDatabase,root} from '../tools/local-db.mjs';
 import {issueSession} from '../platform/core.mjs';
 import {day,seedGeography} from './geography-fixture.mjs';
 
+test('Notification settings and foreground batches preserve urgent alerts and pace ordinary alerts',async t=>{
+ const page=await context.newPage();t.after(()=>page.close());
+ db.exec("INSERT OR REPLACE INTO platform_config VALUES('alert_interval_seconds','60'),('alert_cooldown_seconds','20')");
+ db.prepare("UPDATE accounts SET preferences=? WHERE id='resident'").run(JSON.stringify({lang:'bn',theme:'system',mode:'all',area:'Mirpur'}));
+ const at=Date.now();
+ await page.clock.setFixedTime(at);
+ const baseline=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v2/notifications'&&!new URL(r.url()).search);
+ await visit(page,'resident','/workspace.html#settings');await baseline;
+ await page.getByText('সতর্কতার ধরন',{exact:true}).waitFor();
+ await page.locator('[name=alertCategories-0]').uncheck();
+ await page.locator('[name=alertSeverities-1]').uncheck();
+ await page.getByRole('button',{name:'পছন্দ সংরক্ষণ করুন'}).click();
+ await page.getByText('পছন্দ সংরক্ষিত হয়েছে।').waitFor();
+ const preferences=JSON.parse(db.prepare("SELECT preferences FROM accounts WHERE id='resident'").get().preferences);
+ assert.ok(!preferences.alertCategories.includes('Crime'));assert.ok(!preferences.alertSeverities.includes('urgent'));
+ const insert=db.prepare("INSERT INTO notifications(account,kind,body,created) VALUES('resident',?,?,?)");
+ const tick=async()=>{
+  const response=page.waitForResponse(r=>r.url().includes('notifications?stream=1&after='));
+  await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+  await response;
+ };
+ insert.run('Announcement','First ordinary alert',at);
+ await tick();await page.locator('#toast').getByText('First ordinary alert').waitFor();
+ insert.run('Announcement','Delayed ordinary alert',at+1);
+ await tick();assert.equal(await page.locator('#toast').innerText(),'First ordinary alert');
+ insert.run('Emergency warning','Earlier essential fixture',at+2);
+ insert.run('Announcement','Newer ordinary fixture',at+3);
+ await tick();await page.locator('#toast').getByText('Earlier essential fixture').waitFor();
+ await page.clock.setFixedTime(at+21000);
+ await tick();await page.locator('#toast').getByText('নতুন বিজ্ঞপ্তি · 2').waitFor();
+ await page.locator('[name=mode]').selectOption('silent');
+ await page.getByRole('button',{name:'পছন্দ সংরক্ষণ করুন'}).click();
+ await page.getByText('পছন্দ সংরক্ষিত হয়েছে।').waitFor();
+ insert.run('Evacuation','Muted evacuation fixture',at+21001);
+ insert.run('Announcement','Muted ordinary fixture',at+21002);
+ await tick();await page.locator('#toast').getByText('Muted evacuation fixture').waitFor();
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+});
 const url='http://127.0.0.1:18996',tokens={},errors=[];
 let server,context,db;
 before(async()=>{

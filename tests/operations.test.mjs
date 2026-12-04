@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {spawn} from 'node:child_process';import {once} from 'node:events';
 import worker from '../worker.mjs';import {openDatabase,root,migrationFiles} from '../tools/local-db.mjs';import {backup,verify,restore} from '../tools/backup.mjs';import {drain} from '../platform/delivery.mjs';import {password,issueSession,now} from '../platform/core.mjs';
+import {notificationBatch} from '../public/notification-policy.mjs';
 import {startOfDhakaDay} from '../public/ui.mjs';
 import {seedGeography,day} from './geography-fixture.mjs';
 import {crc32} from 'node:zlib';
@@ -256,11 +257,103 @@ test('external queue honours preferences and silent mode; SOS overrides silence;
  const to=u=>{const n=u.id.slice(1).padStart(2,'0');return sent.filter(m=>m.to===u.email||m.to==='+88017100000'+n);};
  const flush=async()=>{for(let i=0;i<5;i++)await drain(env);};
  const a=await ok(api('cases',caseData,owner),201);await ok(api('cases/'+a.id+'/verify',{result:'valid'},sup));await ok(api('cases/'+a.id+'/verify',{result:'valid'},sup));await flush();
- assert.equal(to(loud).length,2);assert.equal(to(quiet).length,0);assert.equal(to(none).length,0);
+ assert.equal(to(loud).length,2);assert.equal(to(quiet).length,1);assert.equal(to(none).length,0);
  sent.length=0;const s=await ok(api('cases',{...caseData,sos:true,details:'Help needed now'},owner),201);await ok(api('cases/'+s.id+'/verify',{result:'valid'},sup));await flush();assert.equal(to(quiet).length,1);
  sent.length=0;await ok(api('staff/announce',{kind:'Safety tip',area:'Mirpur',body:'Check your smoke alarm.'},sup),201);await flush();assert.equal(to(loud).length,2);assert.equal(to(quiet).length,0);
  assert.equal((await ok(api('staff/announcements',undefined,sup))).length,1);assert.equal((await ok(api('staff/announcements',undefined,medical))).length,0);await ok(api('staff/announcements',undefined,owner),403);
 });
+test('alert audiences respect department, area, modes, categories, severity and channel opt-ins',async t=>{
+ const {DB,env,api,user,sent}=rig();t.after(()=>DB.raw.close());
+ const owner=await user(),desk=await user('supervisor','fire',{mode:'silent',email:true});
+ const selected=await user('responder','fire',{sms:true,alertCategories:['Fire'],alertSeverities:['urgent']});
+ const mismatch=await user('responder','fire',{email:true,alertCategories:['Crime']});
+ const unrelated=await user('responder','medical',{email:true});
+ const near=await user('citizen',null,{mode:'silent',email:true,alertCategories:[],alertSeverities:[]});
+ const far=await user('citizen',null,{area:'Outside',email:true});
+ const get=who=>ok(api('notifications',undefined,who));
+ const {id}=await ok(api('cases',{...caseData,visibility:'authority',severity:'urgent'},owner),201);
+ await drain(env);
+ assert.equal((await get(selected)).find(x=>x.kind==='duty').report,null);
+ assert.deepEqual(await get(mismatch),[]);assert.deepEqual(await get(unrelated),[]);
+ assert.equal((await get(desk)).find(x=>x.kind==='case').report,id);
+ assert.equal(sent.length,1);assert.equal(sent[0].ch,'sms');
+ assert.doesNotMatch(sent[0].text,/Fire|Mirpur|Smoke/);
+ await ok(api('cases/'+id+'/verify',{result:'valid'},desk));
+ assert.deepEqual(await get(near),[]);
+ await ok(api('preferences',{alertCategories:['Fire'],alertSeverities:['routine'],email:true,sms:false},mismatch));
+ await ok(api('preferences',{alertCategories:'Fire'},mismatch),400);
+ await ok(api('preferences',{alertSeverities:['invented']},mismatch),400);
+ await ok(api('cases',{...caseData,visibility:'authority',severity:'routine'},owner),201);
+ await drain(env);
+ assert.equal(sent.filter(x=>x.to===mismatch.email).length,1);
+ assert.doesNotMatch(sent.find(x=>x.to===mismatch.email).text,/Fire|Mirpur|Smoke/);
+ const emergency=await ok(api('cases',{...caseData,sos:true},owner),201);
+ await ok(api('cases/'+emergency.id+'/verify',{result:'valid'},desk));await drain(env);
+ assert.ok((await get(near)).some(x=>x.kind==='sos'&&x.report===emergency.id));
+ assert.ok(sent.some(x=>x.to===near.email));
+ assert.ok((await get(desk)).some(x=>x.kind==='sos'&&x.report===emergency.id));
+ assert.ok((await get(selected)).some(x=>x.kind==='duty-critical'&&x.report===null));
+ assert.deepEqual(await get(far),[]);
+ const publicOnly=await get(unrelated);assert.equal(publicOnly.length,1);
+ assert.equal(publicOnly[0].report,emergency.id);assert.equal(publicOnly[0].kind,'sos');
+ await ok(api('cases/'+emergency.id+'/verify',{result:'false'},desk));
+ assert.equal((await get(near)).find(x=>x.kind==='sos').report,null);
+ assert.doesNotMatch((await get(near)).find(x=>x.kind==='sos').body,/Fire|Mirpur/);
+ const exported=await ok(api('export',{currentPassword:pw},near));
+ assert.equal(exported.notifications.find(x=>x.kind==='sos').report,null);
+ assert.doesNotMatch(exported.notifications.find(x=>x.kind==='sos').body,/Fire|Mirpur/);
+});
+
+test('announcement policy applies area or bounds plus ordinary preferences, with an essential override',async t=>{
+ const {DB,env,api,user,sent}=rig();t.after(()=>DB.raw.close());
+ const actor=await user('supervisor','fire',{area:'Other'});
+ const near=await user('citizen',null,{mode:'nearby',email:true});
+ const muted=await user('citizen',null,{mode:'silent',email:true});
+ const noRoutine=await user('citizen',null,{alertSeverities:['urgent'],email:true});
+ const far=await user('citizen',null,{area:'Other',email:true,location:'always'});
+ const send=(kind,more={})=>ok(api('staff/announce',{kind,area:'mirpur',body:'A fixture bulletin.',...more},actor),201);
+ const get=who=>ok(api('notifications',undefined,who));
+ await send('Safety tip');await drain(env);
+ assert.equal((await get(near)).length,1);assert.equal((await get(muted)).length,0);
+ assert.equal((await get(noRoutine)).length,0);assert.equal((await get(far)).length,0);
+ assert.deepEqual(sent.map(x=>x.to),[near.email]);
+ await send('Evacuation');await drain(env);
+ assert.ok((await get(muted)).some(x=>x.kind==='Evacuation'));
+ assert.ok((await get(noRoutine)).some(x=>x.kind==='Evacuation'));
+ assert.ok(!(await get(far)).some(x=>x.kind==='Evacuation'));
+ await ok(api('alert-location',{lat:23.8,lon:90.4},far));
+ await send('Emergency warning',{bounds:[23,90,24,91]});
+ assert.ok((await get(far)).some(x=>x.kind==='Emergency warning'));
+ assert.ok(!(await get(near)).some(x=>x.kind==='Emergency warning'));
+});
+
+test('notification stream pages without gaps and cooldown is independent of polling',async t=>{
+ const {DB,api,user}=rig();t.after(()=>DB.raw.close());
+ const admin=await user('super_admin'),owner=await user(),other=await user();
+ await ok(api('staff/config',{name:'alert_cooldown_seconds',value:0},admin));
+ await ok(api('staff/config',{name:'alert_interval_seconds',value:14},admin));
+ await ok(api('staff/config',{name:'alert_cooldown_seconds',value:301},admin),400);
+ await ok(api('staff/config',{name:'alert_cooldown_seconds',value:42},owner),403);
+ const cap=await ok(api('capabilities'));assert.equal(cap.alertCooldown,0);assert.equal(cap.alertInterval,14);
+ const insert=DB.raw.prepare("INSERT INTO notifications(account,kind,body,created) VALUES(?,'security',?,?)");
+ for(let i=0;i<105;i++){insert.run(owner.id,String(i),now());insert.run(other.id,'other account',now());}
+ const first=await ok(api('notifications?stream=1&after=0',undefined,owner));assert.equal(first.length,100);
+ const remainder=await ok(api('notifications?stream=1&after='+first.at(-1).id,undefined,owner));
+ assert.deepEqual([...first,...remainder].map(x=>x.body),Array.from({length:105},(_,i)=>String(i)));
+ const latest=await ok(api('notifications',undefined,owner));assert.equal(latest[0].body,'104');
+});
+
+test('foreground batching prioritizes earlier essentials, holds ordinary alerts and rechecks preferences',()=>{
+ const ordinary={kind:'Announcement',severity:'routine',id:1},urgent={kind:'sos',id:2},newer={kind:'case',category:'Crime',severity:'urgent',id:3};
+ const first=notificationBatch([ordinary,urgent,newer],{mode:'all'},0,100,500);
+ assert.deepEqual(first.show,[urgent]);assert.deepEqual(first.remaining,[ordinary,newer]);
+ const waiting=notificationBatch(first.remaining,{},0,499,500);assert.deepEqual(waiting.show,[]);
+ const changed=notificationBatch(waiting.remaining,{alertCategories:['Fire']},0,500,500);
+ assert.deepEqual(changed.show,[ordinary]);assert.equal(changed.lastOrdinary,500);
+ assert.deepEqual(notificationBatch([ordinary,urgent],{mode:'silent',alertSeverities:[]},0,10,500).show,[urgent]);
+});
+
+
 test('notification pages and mark-all stay inside the account; data export needs the password and omits secrets',async()=>{
  const {api,user,DB,count}=rig(),u=await user(),other=await user();
  for(let i=0;i<120;i++)DB.prepare("INSERT INTO notifications(account,kind,body,created) VALUES(?,'case',?,?)").bind(i<110?u.id:other.id,'note '+i,now()).run();

@@ -240,3 +240,20 @@ node --experimental-sqlite tests/browser.mjs
 ```
 
 The D9 evidence ends at protocol handling. G11 validates the aggregation and display on known inputs. J3 validates the tested image containers and browser decoding. Physical emergency calling, predictive accuracy and hosted D1 deployment were outside this run. [API and database tests](tests/operations.test.mjs) · [Browser tests](tests/audit-browser.mjs) · [Geographic fixtures](tests/geography-fixture.mjs)
+
+## Notification audience and frequency
+
+Ordinary case alerts use category and severity subscriptions together with existing mode and channel preferences. Department and case permissions determine the audience first. Staff with case access retain a duty inbox record. An eligible unassigned responder can receive a generic department notice without case details or a case link. Owners and case participants retain transactional receipts and workflow records. Review-approved community alerts retain their existing critical or SOS and saved-area gates. Staff announcements use saved area or the existing location bounds. Routine announcements respect mute and severity selections. Critical case alerts, SOS, curfews, evacuation orders, emergency warnings and account security bypass ordinary filters for authorized recipients. External channels still require their existing opt-ins for incident and announcement alerts. Historical case previews and account exports redact case details when access is no longer available.
+
+Foreground clients read new notices in ascending pages. Essential items take precedence and ordinary items are grouped when the administrator’s foreground cooldown allows them. The default is 20 seconds and the allowed range is 0–300 seconds. Polling still uses its own setting. System notifications display generic text. Preference edits affect new audience decisions and foreground batching. Previously queued external messages follow the existing outbox lifecycle. No migration or real provider was required.
+
+| Verification | Passed | Failed | Skipped |
+|---|---:|---:|---:|
+| Operations Node suite, including four new notification tests | 24 | 0 | 0 |
+| Platform and responder Node suites | 23 | 0 | 0 |
+| Focused notification browser test | 1 | 0 | 0 |
+| Operations browser suite | 1 suite | 0 | 0 |
+
+The fixtures checked case permissions, cross-department denial for private cases, community access after verification, later withdrawal from inbox and export, saved areas, location bounds, preference persistence, channel opt-ins and essential alerts under mute. The stream test read 105 notices across pages without gaps. The focused browser checked Bangla labels, a preference update, an earlier emergency warning in a mixed batch and ordinary alerts released after the cooldown. First runs exposed a missing request-context argument in case verification and fixture mistakes involving response status, default theme, public SOS eligibility and assertion placement. The corrected runs are recorded above.
+
+F10, F13 and H14 are verified for the local workflow. J10 remains partial pending physical sound, vibration and background notification evidence. [Node tests](tests/operations.test.mjs) · [Browser test](tests/audit-browser.mjs) · [Audit](audit/RESQ_HELPER_GAP_AUDIT.md)

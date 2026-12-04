@@ -53,7 +53,7 @@ export async function createCase(req,env,u,o,ctx){
  try{await dispatchIncident(env,id);}catch{console.error('HELPER case delivery pending');}wake(env,ctx);return reply({id,receipt,stage:'Pending',agencyDelivery:'Unconfirmed'},201);
 }
 const history=(db,u,id,kind,msg)=>st(db,'INSERT INTO case_history(report,actor,kind,body,created) VALUES(?,?,?,?,?)',id,u.id,kind,msg,now());
-export async function caseAction(req,env,u,id,action,o){
+export async function caseAction(req,env,u,id,action,o,ctx){
  const db=env.DB,{c,staff,owner}=await access(env,u,id),t=now();const privateCase=staff||owner;
  // A handover can finish between the access read and the write. Check membership inside that same transaction.
  async function participantBatch(writes){
@@ -117,9 +117,9 @@ export async function caseAction(req,env,u,id,action,o){
     WHEN stage='False / Needs Review' THEN 'Pending'
     ELSE stage END, changed=? WHERE report_id=?`,result==='valid'?1:0,result,t,id);
   const writes=[decision,history(db,u,id,'review',result),audit(db,u,'case_review',id,result),notice(db,c.owner,id,'review','Review decision: '+result)];
-  if(result==='valid'&&c.visibility==='nearby'&&(c.sos||c.severity==='critical'))writes.push(st(db,"INSERT INTO notifications(account,report,kind,body,created) SELECT id,?,?,?,? FROM accounts WHERE id<>? AND status='active' AND json_extract(preferences,'$.area')=? COLLATE NOCASE AND (?=1 OR coalesce(json_extract(preferences,'$.mode'),'all')<>'silent') AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.account=accounts.id AND n.report=? AND n.kind IN ('sos','nearby'))",id,c.sos?'sos':'nearby',c.category+' alert in '+c.area,t,c.owner,c.area,c.sos,id));
+  if(result==='valid'&&c.visibility==='nearby'&&(c.sos||c.severity==='critical'))writes.push(st(db,"INSERT INTO notifications(account,report,kind,body,created) SELECT id,?,?,?,? FROM accounts WHERE id<>? AND status='active' AND json_extract(preferences,'$.area')=? COLLATE NOCASE AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.account=accounts.id AND n.report=? AND n.kind IN ('sos','nearby'))",id,c.sos?'sos':'nearby',c.category+' alert in '+c.area,t,c.owner,c.area,id));
   const alerting=result==='valid'&&c.visibility==='nearby'&&(c.sos||c.severity==='critical');const outside=alerting?await all(db,"SELECT * FROM accounts WHERE id<>? AND status='active' AND json_extract(preferences,'$.area')=? COLLATE NOCASE AND NOT EXISTS(SELECT 1 FROM notifications n WHERE n.account=accounts.id AND n.report=? AND n.kind IN ('sos','nearby'))",c.owner,c.area,id):[];
-  await db.batch(writes);await outward(env,outside,(c.sos?'SOS':'Critical')+' alert: '+c.category+' in '+c.area+'.',{override:!!c.sos,critical:true});return reply({review:result});
+  await db.batch(writes);await outward(env,outside,(c.sos?'SOS':'Critical')+' alert: '+c.category+' in '+c.area+'.');wake(env,ctx);return reply({review:result});
  }
  if(action==='assign'){demand(staff,403,'Staff access required.');return offerAssignment(db,u,c,o);}
  if(action==='handover'){demand(staff,403,'Staff access required.');return requestHandover(db,u,c,o);}
@@ -134,7 +134,7 @@ export async function caseAction(req,env,u,id,action,o){
  }
  throw new Problem(404,'Case operation unavailable.');
 }
-function participantNotices(db,c,u,kind,text){return [st(db,'INSERT INTO notifications(account,report,kind,body,created) SELECT id,?,?,?,? FROM accounts WHERE id<>? AND status=\'active\' AND (id=? OR id IN (SELECT responder FROM current_case_assignments WHERE report=?) OR (department=? AND role IN (\'supervisor\',\'agency_admin\')))',c.id,kind,text,now(),u.id,c.owner,c.id,c.department)];}
+function participantNotices(db,c,u,kind,text){return [st(db,'INSERT INTO notifications(account,report,kind,body,created) SELECT id,?,?,?,? FROM accounts WHERE id<>? AND status=\'active\' AND (id=? OR id IN (SELECT responder FROM current_case_assignments WHERE report=? AND accounts.role=\'responder\' AND accounts.department=? AND NOT EXISTS (SELECT 1 FROM role_rules WHERE role=accounts.role AND permission=\'case_assigned\' AND enabled=0)) OR (department=? AND role IN (\'supervisor\',\'agency_admin\') AND NOT EXISTS (SELECT 1 FROM role_rules WHERE role=accounts.role AND permission=\'case_queue\' AND enabled=0)))',c.id,kind,text,now(),u.id,c.owner,c.id,c.department,c.department)];}
 export function mediaType(a){const eq=(i,b)=>b.every((v,k)=>a[i+k]===v);
  if(a.length>24&&eq(0,[137,80,78,71,13,10,26,10])&&eq(12,[73,72,68,82]))return 'image/png';
  if(a.length>12&&eq(0,[255,216,255])&&eq(a.length-2,[255,217]))return 'image/jpeg';
