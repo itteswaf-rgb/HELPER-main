@@ -28,6 +28,7 @@ export async function accountAction(req,env,u,path,o,ctx){
  if(path==='contacts'){
   if(req.method==='GET')return reply(await all(db,'SELECT id,name,phone,trusted FROM contacts WHERE owner=? ORDER BY name',u.id));
   if(o.remove){await run(db,'DELETE FROM contacts WHERE id=? AND owner=?',str(o,'id'),u.id);return reply({removed:true});}
+  demand(o.trusted===undefined||typeof o.trusted==='boolean',400,'Invalid trusted contact setting.');
   const values=[str(o,'name',2,100),phone(o.phone),o.trusted?1:0];if(o.id){const r=await run(db,'UPDATE contacts SET name=?,phone=?,trusted=? WHERE id=? AND owner=?',...values,str(o,'id'),u.id);demand(r.meta.changes,404,'Contact unavailable.');}else{demand((await one(db,'SELECT count(*) AS n FROM contacts WHERE owner=?',u.id)).n<20,409,'Contact limit reached.');await run(db,'INSERT INTO contacts(id,owner,name,phone,trusted) VALUES(?,?,?,?,?)',uid(),u.id,...values);}return reply({saved:true});
  }
  if(path==='notifications'){

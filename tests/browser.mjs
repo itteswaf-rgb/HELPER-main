@@ -99,12 +99,13 @@ try{await Promise.race([once(child.stdout,'data'),once(child,'exit').then(()=>{t
  async function sign(token){await page.goto("about:blank");await ctx.addCookies([{url,name:'helper_session',value:token}]);}
  await sign(citizen);await visit('/workspace.html#home','.hero h1','overview');await visit('/workspace.html#report','#report textarea','report');await page.locator('[name=title]').fill('Browser fixture report');await page.locator('[name=details]').fill('Smoke observed at the public bus stand.');await page.locator('[name=area]').fill('Mirpur');await page.locator('[name=landmark]').fill('Bus stand');await submitCase(false);await page.getByRole('link',{name:'Open case'}).click();await page.locator('#message').waitFor();await page.locator('#message textarea').fill('Private browser follow-up.');await page.locator('#message button').click();await page.locator('#message-list').getByText('Private browser follow-up.').waitFor();if(shots)await page.screenshot({path:path.join(shots,width+'-case.png')});if (width === 1440) {
    await visit('/workspace.html#sos','#report','sos');
+   await page.getByText(/queues a check-in SMS to trusted contacts/).waitFor();
    await page.locator('[name=details]').fill('SOS browser fixture.');
    await page.locator('[name=area]').fill('Mirpur');
    await page.locator('#report input[required][type=checkbox]').check();
    await submitCase(true);
    await page.getByRole('link',{name:'Open case'}).waitFor();
  }
- await visit('/workspace.html#alerts','#notices article','alerts');await visit('/workspace.html#settings','#prefs','settings');await sign(admin);await visit('/workspace.html#staff','#system p','admin');await page.locator('#bulk').waitFor();await visit('/workspace.html#desk','#filters','authority');await ctx.close();}
+ await visit('/workspace.html#alerts','#notices article','alerts');await visit('/workspace.html#settings','#prefs','settings');await page.getByLabel(/Send a check-in SMS to trusted contacts/).waitFor();await sign(admin);await visit('/workspace.html#staff','#system p','admin');await page.locator('#bulk').waitFor();await visit('/workspace.html#desk','#filters','authority');await ctx.close();}
  assert.deepEqual(errors,[]);console.log(process.env.HELPER_TEST_IMPORT_ONLY==='1'?'PASS focused import checks, no browser JavaScript errors.':'PASS desktop and mobile board, registration, login, directory, report to receipt, case messaging, alerts, settings and staff screens.');db.raw.close();
 }finally{await browser?.close();child.kill();}

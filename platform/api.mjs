@@ -8,7 +8,7 @@ import {listCases,createCase,caseAction,access} from './cases.mjs';
 import {staffRoute} from './staff.mjs';
 import {performanceReport,responderRoute} from './responder-operations.mjs';
 import {classify,training} from './intelligence.mjs';
-import {drain,dispatchIncident,emailCapability} from './delivery.mjs';
+import {drain,dispatchIncident,emailCapability,smsCapability} from './delivery.mjs';
 export async function maintenance(env){
  for(const job of await all(env.DB,'SELECT report FROM case_delivery_jobs LIMIT 20'))await dispatchIncident(env,job.report);
  await drain(env);const t=now();await run(env.DB,"INSERT OR REPLACE INTO system_state VALUES('last_maintenance',?)",String(t));await env.DB.batch([st(env.DB,'DELETE FROM challenges WHERE expires<?',t),st(env.DB,'DELETE FROM web_challenges WHERE expires<?',t),st(env.DB,'DELETE FROM sessions WHERE expires<?',t),st(env.DB,'DELETE FROM delivery WHERE valid_until<?',t-86400000),st(env.DB,'DELETE FROM report_submissions WHERE created<?',t-600000)]);
@@ -21,7 +21,7 @@ export async function platform(req,env,ctx){
  demand(['GET','POST'].includes(method),405,'Method unavailable.');
  if(method==='POST'){const origin=req.headers.get('origin');demand(!origin||origin===url.origin,403,'Cross-origin request denied.');demand(req.headers.get('Sec-Fetch-Site')!=='cross-site',403,'Cross-site request denied.');}
  if(path==='health'&&method==='GET'){const t=now();await one(db,'SELECT 1 AS healthy FROM incident_cases LIMIT 1');return reply({database:'available',elapsedMs:now()-t,time:t});}
- if(path==='capabilities'&&method==='GET')return reply({captcha:env.DEV_CAPTCHA?'development':env.TURNSTILE_SITE_KEY||null,mail:emailCapability(env),sms:env.DEV_DELIVERY?'development':env.TWILIO_SID?'configured':'unconfigured',evidence:!!env.EVIDENCE,live:!!env.LIVE,alertInterval:Number((await one(db,"SELECT value FROM platform_config WHERE name='alert_interval_seconds'"))?.value||4)});
+ if(path==='capabilities'&&method==='GET')return reply({captcha:env.DEV_CAPTCHA?'development':env.TURNSTILE_SITE_KEY||null,mail:emailCapability(env),sms:smsCapability(env),evidence:!!env.EVIDENCE,live:!!env.LIVE,alertInterval:Number((await one(db,"SELECT value FROM platform_config WHERE name='alert_interval_seconds'"))?.value||4)});
  if(path==='receipt'&&method==='POST'){await throttle(db,req,'receipt-check',40);const o=await body(req);demand(typeof o.receipt==='string'&&o.receipt.length===72,400,'Invalid receipt.');const row=await one(db,'SELECT c.report_id AS id,c.stage,c.changed FROM reports r JOIN incident_cases c ON r.id=c.report_id WHERE r.receipt=?',await digest(o.receipt));demand(row,404,'Receipt unavailable.');return reply(row);}
  if(path.startsWith('auth/')){demand(method==='POST',405,'Use POST.');return await authRoute(path.slice(5),req,env,await body(req),ctx);}
  if(path.startsWith('passkeys/')){demand(method==='POST',405,'Use POST.');await throttle(db,req,'passkeys',45);return await passkeyRoute(req,env,path.slice(9),await body(req));}

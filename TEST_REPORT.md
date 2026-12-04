@@ -3,6 +3,32 @@
 The Worker API integration suite runs directly against the Worker fetch handler, using real SQLite transactions, Web Crypto, production route handlers and disposable records. Email, SMS, CAPTCHA and object storage use explicit test adapters.
 
 
+## F6 SMS provider readiness · 4 December 2026
+
+The local development adapter still uses its private fixture mailbox. All Twilio requests in the focused tests were intercepted. The application continues to store queued recipients and message bodies encrypted. The live adapter sends fixed account-code or notification templates and never logs provider credentials, SMS bodies, destination numbers or provider errors. The local fixture mailbox intentionally contains readable test messages and requires private access.
+
+| Queue behavior | Meaning |
+|---|---|
+| `unconfigured` | The account SID, Auth Token or sender is missing or malformed. The queue checks again while the message is valid. |
+| `sms_sending` | A Worker holds the production SMS claim. A simultaneous drain cannot submit the same row. |
+| `accepted` | Twilio acknowledged the create request. Carrier and handset delivery require separate evidence. |
+| `retry` | Twilio explicitly returned HTTP 429. The worker applies exponential backoff, honors `Retry-After`, and stops at expiry or five attempts. |
+| `unconfirmed` | The send outcome is ambiguous after a network error, timeout, HTTP 408, HTTP 5xx or an abandoned production claim. The worker never automatically resubmits such a row. Operators should reconcile it before authorizing a fresh send. |
+| `failed` | A definite rejection, invalid recipient, expired job, old saved-contact alert or exhausted retry budget prevented further attempts. |
+
+Twilio documents 429 as a request rejected before processing. Local compare-and-set claims prevent concurrent queue consumers from submitting the same row, with ambiguous outcomes ending in `unconfirmed`. The adapter does not rely on provider-side idempotency for message creation. Requests have a ten-second timeout and reject redirects. The outgoing `ValidityPeriod` uses the remaining queue lifetime, capped at 36,000 seconds. Carrier handling can continue beyond Twilio's queue window. [Twilio 429 guidance](https://www.twilio.com/docs/api/errors/20429) · [Messages resource](https://www.twilio.com/docs/messaging/api/message-resource)
+
+Reporting and SOS now require the reporter’s **contact notification preference** and an explicitly **trusted contact** to queue a check-in. Each number is used once per submitted case. Saved-only contacts and another account’s contacts are excluded. The check-in expires after 15 minutes and omits the sender’s name, incident type, narrative, address and location. Older queued contact alerts containing case details are discarded when drained. Opted-in staff and community SMS alerts prompt recipients to open HELPER, where case access controls apply. Email, web and in-app alerts continue to use their existing paths. Trust is assigned by the reporter. HELPER has no recipient-side confirmation of consent, and eligibility is checked when a check-in is queued.
+
+### Future Twilio staging setup
+
+1. Use an authorized Twilio account and isolated staging Worker and D1 database with the queue scheduler enabled. Set the Account SID `TWILIO_SID` and Auth Token `TWILIO_TOKEN` using protected bindings. Set `TWILIO_FROM` to the approved sender. Keep the staging destination list restricted to consented test handsets. The capabilities endpoint validates configuration syntax only.
+2. Verify the intended sender and use case with Twilio for Bangladesh. Confirm registration and actual delivery separately with **Grameenphone, Robi/Axiata, Teletalk and every other intended network**. Confirm the displayed sender and test a withdrawal method appropriate for a one-way sender. The checkout supplies no evidence of sender approval or carrier availability. [Bangladesh SMS guidelines](https://www.twilio.com/en-us/guidelines/bd/sms)
+3. Budget per segment, including repeated sends and fan-out. Bangla usually uses Unicode encoding. Typical UCS-2 limits are 70 code units for a single segment and 67 per segment for concatenated SMS. Measure the final templates and check the plan’s current Bangladesh rates and charges for delivery failures or resends. [SMS segmentation](https://www.twilio.com/docs/glossary/what-sms-character-limit) · [Bangladesh SMS pricing](https://www.twilio.com/en-us/sms/pricing/bd)
+4. Start with one account code. Check expiry, single use, visible sender, message content and handset receipt. Confirm the recipient’s consent before staging contact alerts. Compare Twilio acceptance to handset observations and reconcile ambiguous outcomes through the provider before retrying manually. For automated receipt tracking, a future authenticated Twilio callback and provider ID correlation are prerequisites.
+
+Commands are `node --experimental-sqlite --test tests/sms-delivery.test.mjs`, `npm.cmd test` and `npm.cmd run test:browser`. All six focused F6 tests passed. The full Node run passed 60 tests and all five browser suites passed, with zero failures or skips. Browser assertions checked the contact-notification wording in Settings and on the SOS form. The initial Node run exposed a fixture that read the HTTP response twice. Reading it once allowed the end-to-end consent assertions to run and pass. F6 remains deferred for real carrier delivery. No schema change or deployment was required. [Focused tests](tests/sms-delivery.test.mjs)
+
 ## F7 email provider readiness · 4 December 2026
 
 The Resend adapter was exercised with mocked HTTP responses and disposable databases. The Windows development runner still writes messages to its local development mailbox, which the existing browser signup and sign-in tests use. Password reset currently uses a short-lived code. Email address verification also sends a verification link with the challenge and code in the URL fragment. Message bodies and recipients are encrypted in the queue. The adapter logs neither provider request nor response body. The development mailbox intentionally stores readable test messages, including these codes, and requires private local access.

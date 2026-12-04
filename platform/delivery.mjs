@@ -38,30 +38,66 @@ async function sendEmail(env,row,to,text){
  return {state:'retry',delay:retryAfter(response.headers.get('Retry-After'),now())};
 }
 
+const smsNumber=/^\+[1-9]\d{7,14}$/;
+const smsNotice='HELPER: You have a new notification. Open HELPER to view it.';
+const contactNotice='HELPER: A contact requested a check-in. Please reach out to people who asked you to receive HELPER alerts.';
+const legacyContactNotice=/^HELPER: .* submitted an emergency report in /s;
+const accountCode=/^Your HELPER (verify|login|reset) code is \d{6}\. It expires in 15 minutes\.$/;
+
+function twilioConfig(env){
+ const {TWILIO_SID:sid,TWILIO_TOKEN:token,TWILIO_FROM:from}=env;
+ if(typeof sid!=='string'||!/^AC[0-9a-f]{32}$/i.test(sid)||typeof token!=='string'||!/^[0-9a-f]{32}$/i.test(token))return null;
+ if(typeof from!=='string')return null;
+ const senderId=/^(?=.{1,11}$)(?=.*[a-z])[a-z0-9]+(?: [a-z0-9]+)*$/i.test(from);
+ return smsNumber.test(from)||senderId?{sid,token,from}:null;
+}
+export function smsCapability(env){
+ return env.DEV_DELIVERY?'development':twilioConfig(env)?'configured':'unconfigured';
+}
+async function sendSms(env,row,to,text){
+ const config=twilioConfig(env);
+ if(!config)return {state:'unconfigured'};
+ const expiry=Math.floor((row.valid_until-now())/1000);
+ if(!smsNumber.test(to)||expiry<1)return {state:'failed'};
+ const body=accountCode.test(text)||text===contactNotice?text:smsNotice;
+ const response=await fetch('https://api.twilio.com/2010-04-01/Accounts/'+config.sid+'/Messages.json',{
+   method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),
+   headers:{Authorization:'Basic '+btoa(config.sid+':'+config.token)},
+   body:new URLSearchParams({To:to,From:config.from,Body:body,ValidityPeriod:String(Math.min(36000,expiry))})
+ });
+ if(response.ok)return {state:'accepted'};
+ // Twilio documents 429 as rejected before processing. Other outcomes can be ambiguous.
+ if(response.status===429)return {state:'retry',delay:retryAfter(response.headers.get('Retry-After'),now())};
+ return {state:response.status===408||response.status>=500?'unconfirmed':'failed'};
+}
+
 export async function enqueue(env,channel,recipient,text,ttl=86400000) {
   const t=now();return st(env.DB,'INSERT INTO delivery(id,channel,recipient_enc,body_enc,next_try,valid_until,created) VALUES(?,?,?,?,?,?,?)',uid(),channel,await seal(env,recipient),await seal(env,text),t,t+ttl,t);
 }
 async function sendWithExistingAdapter(env,channel,to,text){
   if(env.DEV_DELIVERY) return env.DEV_DELIVERY.send(channel,to,text);
   let response;
-  if(channel==='sms'&&env.TWILIO_SID&&env.TWILIO_TOKEN&&env.TWILIO_FROM){
-    response=await fetch('https://api.twilio.com/2010-04-01/Accounts/'+encodeURIComponent(env.TWILIO_SID)+'/Messages.json',{method:'POST',headers:{Authorization:'Basic '+btoa(env.TWILIO_SID+':'+env.TWILIO_TOKEN)},body:new URLSearchParams({To:to,From:env.TWILIO_FROM,Body:text})});
-  }else if(channel==='push'&&env.FCM_PROJECT&&env.FCM_ACCESS_TOKEN){
+  if(channel==='push'&&env.FCM_PROJECT&&env.FCM_ACCESS_TOKEN){
     response=await fetch('https://fcm.googleapis.com/v1/projects/'+encodeURIComponent(env.FCM_PROJECT)+'/messages:send',{method:'POST',headers:{Authorization:'Bearer '+env.FCM_ACCESS_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({message:{token:to,notification:{title:'HELPER',body:text}}})});
   }else return 'unconfigured';
   if(!response.ok) throw Error('Provider rejected the request');return 'accepted';
 }
 export async function drain(env){
   const t=now();
-  await run(env.DB,"UPDATE delivery SET state='failed',lease=NULL WHERE channel='email' AND valid_until<=? AND state IN ('queued','retry','unconfigured','sending') AND (state<>'sending' OR next_try<=?)",t,t);
+  await run(env.DB,"UPDATE delivery SET state='unconfirmed',lease=NULL WHERE channel='sms' AND next_try<=? AND (state='sms_sending' OR (state='sending' AND ?=1))",t,+!env.DEV_DELIVERY);
+  await run(env.DB,"UPDATE delivery SET state='failed',lease=NULL WHERE channel IN ('email','sms') AND valid_until<=? AND state IN ('queued','retry','unconfigured','sending') AND (state<>'sending' OR next_try<=?)",t,t);
   const rows=await all(env.DB,"SELECT * FROM delivery WHERE state IN ('queued','retry','unconfigured','sending') AND next_try<=? AND valid_until>? ORDER BY created LIMIT 30",t,t);
   await Promise.all(rows.map(async row=>{
-    const lease=uid();const claim=await run(env.DB,"UPDATE delivery SET state='sending',lease=?,next_try=? WHERE id=? AND next_try<=? AND state IN ('queued','retry','unconfigured','sending')",lease,t+60000,row.id,t);if(!claim.meta.changes)return;
-    const isEmail=row.channel==='email';
-    let result={state:'retry'};
+    const lease=uid(),isEmail=row.channel==='email',isSms=row.channel==='sms';
+    const providerSms=isSms&&!env.DEV_DELIVERY;
+    const claim=await run(env.DB,"UPDATE delivery SET state=?,lease=?,next_try=? WHERE id=? AND next_try<=? AND state=?",providerSms?'sms_sending':'sending',lease,t+60000,row.id,t,row.state);
+    if(!claim.meta.changes)return;
+    let result={state:providerSms?'unconfirmed':'retry'};
     try{
       const to=await open(env,row.recipient_enc),text=await open(env,row.body_enc);
-      if(isEmail&&row.valid_until<=now())result={state:'failed'};
+      if((isEmail||isSms)&&row.valid_until<=now())result={state:'failed'};
+      else if(isSms&&legacyContactNotice.test(text))result={state:'failed'};
+      else if(providerSms)result=await sendSms(env,row,to,text);
       else result=isEmail&&!env.DEV_DELIVERY
         ?await sendEmail(env,row,to,text)
         :{state:await sendWithExistingAdapter(env,row.channel,to,text)};
@@ -69,10 +105,10 @@ export async function drain(env){
       // Network and transport errors can contain sensitive request data.
     }
     const backoff=Math.min(900000,15000*2**Math.min(6,row.attempts));
-    const notConfigured=isEmail&&result.state==='unconfigured';
-    const nextTry=(isEmail?now():t)+Math.max(backoff,result.delay||0,notConfigured?60000:0);
+    const notConfigured=(isEmail||isSms)&&result.state==='unconfigured';
+    const nextTry=(isEmail||isSms?now():t)+Math.max(backoff,result.delay||0,notConfigured?60000:0);
     let state=result.state;
-    if(isEmail&&state==='retry'&&(row.attempts+1>=maxEmailAttempts||nextTry>=row.valid_until))state='failed';
+    if((isEmail||isSms)&&state==='retry'&&(row.attempts+1>=(isEmail?maxEmailAttempts:5)||nextTry>=row.valid_until))state='failed';
     const finish=st(env.DB,'UPDATE delivery SET state=?,attempts=attempts+?,next_try=?,lease=NULL WHERE id=? AND lease=?',
       state,+!notConfigured,Number.isSafeInteger(nextTry)?nextTry:row.valid_until,row.id,lease);
     if(result.providerId){
@@ -89,7 +125,7 @@ export const notice=(db,user,report,kind,text)=>st(db,'INSERT INTO notifications
 export async function outward(env,users,text,{override=false,critical=false}={}){
   let statements=[];
   for(const u of users){const p=JSON.parse(u.preferences||'{}');if(!override&&(p.mode==='silent'||(p.mode==='critical'&&!critical)))continue;
-    if(p.sms)statements.push(await enqueue(env,'sms',u.phone,text));if(p.email)statements.push(await enqueue(env,'email',u.email,text));if(p.pushToken)statements.push(await enqueue(env,'push',p.pushToken,text));
+    if(p.sms)statements.push(await enqueue(env,'sms',u.phone,smsNotice));if(p.email)statements.push(await enqueue(env,'email',u.email,text));if(p.pushToken)statements.push(await enqueue(env,'push',p.pushToken,text));
     if(statements.length>=90){await env.DB.batch(statements);statements=[];}}
   if(statements.length)await env.DB.batch(statements);
 }
@@ -105,8 +141,11 @@ export async function dispatchIncident(env,id){
   const text=(c.sos?'SOS request':'Incident')+' · '+c.severity+' · '+c.category+' · '+c.area;
   const staff=await all(env.DB,"SELECT * FROM accounts WHERE status='active' AND (role IN ('super_admin','system_admin') OR (role IN ('responder','supervisor','agency_admin') AND department=?))",c.department);
   const owner=await one(env.DB,'SELECT * FROM accounts WHERE id=?',c.owner);
-  const statements=[st(env.DB,'INSERT INTO case_delivery_ledger(report) VALUES(?)',id)];for(const u of staff){statements.push(notice(env.DB,u.id,id,'case',text));const p=JSON.parse(u.preferences);if(c.sos||p.mode!=='silent'){if(p.sms)statements.push(await enqueue(env,'sms',u.phone,text));if(p.email)statements.push(await enqueue(env,'email',u.email,text));if(p.pushToken)statements.push(await enqueue(env,'push',p.pushToken,text));}}
-  const op=JSON.parse(owner.preferences);if(c.sos||op.notifyContacts){for(const v of await all(env.DB,'SELECT phone FROM contacts WHERE owner=?',owner.id))statements.push(await enqueue(env,'sms',v.phone,'HELPER: '+owner.name+' submitted an emergency report in '+c.area+'.'));}
+  const statements=[st(env.DB,'INSERT INTO case_delivery_ledger(report) VALUES(?)',id)];for(const u of staff){statements.push(notice(env.DB,u.id,id,'case',text));const p=JSON.parse(u.preferences);if(c.sos||p.mode!=='silent'){if(p.sms)statements.push(await enqueue(env,'sms',u.phone,smsNotice));if(p.email)statements.push(await enqueue(env,'email',u.email,text));if(p.pushToken)statements.push(await enqueue(env,'push',p.pushToken,text));}}
+  if(JSON.parse(owner.preferences).notifyContacts===true){
+    const contacts=await all(env.DB,'SELECT DISTINCT phone FROM contacts WHERE owner=? AND trusted=1',owner.id);
+    for(const contact of contacts)statements.push(await enqueue(env,'sms',contact.phone,contactNotice,900000));
+  }
   statements.push(st(env.DB,'DELETE FROM case_delivery_jobs WHERE report=?',id));
   try{await env.DB.batch(statements);}catch(e){if(!await one(env.DB,'SELECT report FROM case_delivery_ledger WHERE report=?',id))throw e;}
 }
