@@ -18,7 +18,7 @@ export async function services(){
   if(points.length)map.fitBounds(points.slice(0,200),{padding:[30,30],maxZoom:14,animate:false});
  }
  choice.onchange=draw;
- const near=$('#near');if(state.user.preferences.location==='off'){near.disabled=true;$('#near-state').textContent='Location is disabled in your settings.';}
+ const near=$('#near');if(!['report','always'].includes(state.user.preferences.location)){near.disabled=true;$('#near-state').textContent='Location is disabled in your settings.';}
  click('near',async()=>{here=await geo();$('#near-state').textContent='Sorted by straight-line distance. Accuracy about '+Math.round(here.accuracy)+' m.';draw();});
  draw();
 }

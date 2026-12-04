@@ -31,9 +31,37 @@ export async function platform(req,env,ctx){
  if(path==='responder'||path.startsWith('responder/'))return await responderRoute(db,u,path,method,method==='POST'?await body(req):{});
  if(path==='directory')return await directory(env,req,u,await body(req));
  if(['avatar','storage','storage/clear','risk'].includes(path)){demand(path==='avatar'||(path==='storage/clear'?method==='POST':method==='GET'),405,'Method unavailable.');return await extras(path,req,env,u,path==='storage/clear'?await body(req):{});}
- if(path==='alert-location'&&method==='POST'){const o=await body(req);if(o.stop){await run(db,'DELETE FROM alert_locations WHERE account=?',u.id);return reply({stopped:true});}demand(JSON.parse(u.preferences).location==='always',403,'Enable foreground location in your settings first.');const [lat,lon]=coord(o);demand(lat!=null,400,'Location unavailable.');await run(db,'INSERT OR REPLACE INTO alert_locations VALUES(?,?,?,?)',u.id,Math.round(lat*100)/100,Math.round(lon*100)/100,now());return reply({saved:true});}
- if(path==='sharing'&&method==='GET')return reply(await all(db,"SELECT s.lat,s.lon,s.accuracy,s.expires,a.name FROM location_shares s JOIN accounts a ON a.id=s.owner JOIN incident_cases c ON c.report_id=s.report WHERE s.expires>? AND c.stage NOT IN ('Resolved','False / Needs Review') AND EXISTS(SELECT 1 FROM contacts t WHERE t.owner=s.owner AND t.trusted=1 AND t.phone=?)",now(),u.phone));
- if(path.startsWith('sharing/')&&method==='POST'){const id=path.slice(8),v=await access(env,u,id);demand(v.owner,403,'Only the reporter can share.');const o=await body(req);if(o.stop){await run(db,'DELETE FROM location_shares WHERE report=?',id);return reply({stopped:true});}demand(!['Resolved','False / Needs Review'].includes(v.c.stage),409,'Case is closed.');const [lat,lon,accuracy]=coord(o);demand(lat!=null,400,'A position is required.');await run(db,'INSERT OR REPLACE INTO location_shares VALUES(?,?,?,?,?,?)',id,u.id,lat,lon,accuracy,now()+900000);return reply({shared:true});}
+ if(path==='alert-location'&&method==='POST'){
+  const o=await body(req);
+  if(o.stop){await run(db,'DELETE FROM alert_locations WHERE account=?',u.id);return reply({stopped:true});}
+  const [lat,lon]=coord(o);demand(lat!=null,400,'Location unavailable.');
+  const saved=await run(db,"INSERT OR REPLACE INTO alert_locations SELECT id,?,?,? FROM accounts WHERE id=? AND status='active' AND json_extract(preferences,'$.location')='always'",Math.round(lat*100)/100,Math.round(lon*100)/100,now(),u.id);
+  demand(saved.meta.changes,403,'Enable foreground location in your settings first.');
+  return reply({saved:true});
+ }
+ if(path==='sharing'&&method==='GET'){
+  if(!u.phone_ok)return reply([]);
+  return reply(await all(db,`SELECT s.lat,s.lon,s.accuracy,s.expires,
+   CASE WHEN c.anonymous=1 THEN 'Anonymous reporter' ELSE a.name END AS name
+   FROM location_shares s JOIN accounts a ON a.id=s.owner JOIN incident_cases c ON c.report_id=s.report AND c.owner=s.owner
+   WHERE a.status='active' AND json_extract(a.preferences,'$.location') IN ('report','always') AND s.expires>?
+   AND s.lat BETWEEN -90 AND 90 AND s.lon BETWEEN -180 AND 180
+   AND c.stage NOT IN ('Resolved','False / Needs Review') AND EXISTS(
+    SELECT 1 FROM contacts t WHERE t.owner=s.owner AND t.trusted=1 AND t.phone=?)`,now(),u.phone));
+ }
+ if(path.startsWith('sharing/')&&method==='POST'){
+  const id=path.slice(8),v=await access(env,u,id);demand(v.owner,403,'Only the reporter can share.');
+  const o=await body(req);
+  if(o.stop){await run(db,'DELETE FROM location_shares WHERE report=? AND owner=?',id,u.id);return reply({stopped:true});}
+  demand(!['Resolved','False / Needs Review'].includes(v.c.stage),409,'Case is closed.');
+  const [lat,lon,accuracy]=coord(o);demand(lat!=null,400,'A position is required.');
+  const saved=await run(db,`INSERT OR REPLACE INTO location_shares
+   SELECT c.report_id,c.owner,?,?,?,? FROM incident_cases c JOIN accounts a ON a.id=c.owner
+   WHERE c.report_id=? AND c.owner=? AND c.stage NOT IN ('Resolved','False / Needs Review')
+   AND a.status='active' AND json_extract(a.preferences,'$.location') IN ('report','always')`,lat,lon,accuracy,now()+900000,id,u.id);
+  demand(saved.meta.changes,403,'Enable device location in your settings first.');
+  return reply({shared:true});
+ }
  if(path==='cases')return method==='GET'?reply(await listCases(env,u,url.searchParams)):await createCase(req,env,u,await body(req),ctx);
  const c=path.match(/^cases\/(h-[\w-]+)(?:\/(messages|update|feedback|status|verify|assign|handover|position|evidence))?$/);
  if(c){demand(method==='GET'?(!c[2]||c[2]==='messages'):!!c[2],405,'Method unavailable.');return await caseAction(req,env,u,c[1],c[2],method==='POST'&&c[2]!=='evidence'?await body(req):null,ctx);}

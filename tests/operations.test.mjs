@@ -16,6 +16,116 @@ function rig(file){
 }
 const ok=async(p,status=200)=>{const r=await p;assert.equal(r.s,status,JSON.stringify(r.b));return r.b;};
 
+test('J8 blocks device fixes without consent while preserving manual and historical incident pins',async t=>{
+ const {DB,api,user}=rig();t.after(()=>DB.raw.close());const owner=await user();
+ const fix={...caseData,lat:23.8021,lon:90.4121,accuracy:5,locationSource:'device'};
+ await ok(api('cases',fix,owner),403);
+ await ok(api('cases',{...fix,locationSource:'manual'},owner),400);
+ const manual=await ok(api('cases',{...fix,accuracy:null,locationSource:'manual'},owner),201);
+ await ok(api('preferences',{location:'report'},owner));
+ await ok(api('alert-location',{lat:23,lon:90},owner),403);
+ const device=await ok(api('cases',fix,owner),201);
+ await ok(api('preferences',{location:'always'},owner));
+ await ok(api('alert-location',{lat:23.8032,lon:90.4215},owner));
+ const target=DB.raw.prepare('SELECT lat,lon FROM alert_locations').get();
+ assert.deepEqual([target.lat,target.lon],[23.8,90.42]);
+ await ok(api('preferences',{location:'off'},owner));
+ assert.equal(DB.raw.prepare('SELECT count(*) AS n FROM alert_locations').get().n,0);
+ await ok(api('cases',fix,owner),403);
+ for(const {id} of [manual,device]){
+  assert.equal((await ok(api('cases/'+id,undefined,owner))).item.lat,fix.lat);
+ }
+});
+
+test('J8 trusted shares require owner consent, a verified phone and a current case',async t=>{
+ const {DB,api,user}=rig();t.after(()=>DB.raw.close());
+ const owner=await user(),trusted=await user(),stranger=await user(),desk=await user('supervisor','fire');
+ const {id}=await ok(api('cases',caseData,owner),201),share='sharing/'+id;
+ const fix={lat:23.8011,lon:90.4121},phone=DB.raw.prepare('SELECT phone FROM accounts WHERE id=?').get(trusted.id).phone;
+ await ok(api('contacts',{name:'Trusted fixture',phone,trusted:true},owner));
+ await ok(api(share,fix,owner),403);
+ await ok(api('preferences',{location:'report'},owner));
+ await ok(api(share,{lat:91,lon:90},owner),400);
+ await ok(api(share,fix,desk),403);
+ await ok(api(share,fix,owner));
+ const list=who=>ok(api('sharing',undefined,who));
+ assert.deepEqual((await list(trusted)).map(x=>[x.lat,x.lon,x.name]),[[fix.lat,fix.lon,'Anonymous reporter']]);
+ assert.deepEqual(await list(stranger),[]);
+ DB.raw.prepare('UPDATE accounts SET phone_ok=0 WHERE id=?').run(trusted.id);assert.deepEqual(await list(trusted),[]);
+ DB.raw.prepare('UPDATE accounts SET phone_ok=1 WHERE id=?').run(trusted.id);
+ DB.raw.prepare('UPDATE location_shares SET expires=? WHERE report=?').run(now()-1,id);
+ assert.deepEqual(await list(trusted),[]);
+ await ok(api(share,fix,owner));await ok(api('preferences',{location:'off'},owner));
+ assert.deepEqual(await list(trusted),[]);
+ assert.equal(DB.raw.prepare('SELECT count(*) AS n FROM location_shares').get().n,0);
+ await ok(api(share,{stop:true},owner));
+ await ok(api('preferences',{location:'report'},owner));await ok(api(share,fix,owner));
+ await ok(api('cases/'+id+'/verify',{result:'false'},desk));await ok(api('cases/'+id+'/verify',{result:'valid'},desk));
+ assert.deepEqual(await list(trusted),[]);
+});
+
+test('D13 responder points require assignment, active consent and existing case access',async t=>{
+ const {DB,api,user}=rig();t.after(()=>DB.raw.close());
+ const owner=await user(),desk=await user('supervisor','fire'),responder=await user('responder','fire');
+ const unrelated=await user('responder','fire'),wrong=await user('supervisor','medical'),near=await user();
+ const {id}=await ok(api('cases',caseData,owner),201),base='cases/'+id;
+ await ok(api(base+'/verify',{result:'valid'},desk));await ok(api(base+'/assign',{responder:responder.id},desk));
+ const position=base+'/position',point={lat:23.71234,lon:90.32345,accuracy:8};
+ await ok(api(position,point,responder),403);
+ await ok(api('preferences',{location:'report'},responder));
+ await ok(api(position,{...point,foreground:true},responder),403);
+ await ok(api(position,point,responder));
+ const detail=who=>ok(api(base,undefined,who));
+ assert.equal((await detail(owner)).responders[0].lat,point.lat);
+ assert.equal((await detail(desk)).responders[0].lat,point.lat);
+ for(const viewer of [unrelated,wrong,near]){
+  assert.equal((await detail(viewer)).responders,undefined);
+  await ok(api(position,point,viewer),403);
+  assert.doesNotMatch(JSON.stringify(await ok(api('export',{currentPassword:pw},viewer))),/23\.71234|90\.32345/);
+ }
+ DB.raw.prepare('UPDATE assignments SET seen=? WHERE report=?').run(now()-121000,id);
+ const stale=(await detail(desk)).responders[0];assert.equal(stale.lat,null);assert.equal(stale.seen,null);assert.equal(stale.accuracy,null);
+ await ok(api(position,point,responder));await ok(api('preferences',{location:'off'},responder));
+ assert.equal(DB.raw.prepare('SELECT lat FROM assignments WHERE report=?').get(id).lat,null);
+ assert.equal((await detail(owner)).responders[0].lat,null);
+ await ok(api(position,{lat:null,lon:null},responder));
+ await ok(api('preferences',{location:'always'},responder));
+ assert.equal((await detail(desk)).responders[0].lat,null);
+ await ok(api(position,{...point,foreground:true},responder));
+ await ok(api('preferences',{location:'report'},responder));
+ await ok(api(position,{...point,foreground:true},responder),403);
+});
+
+test('J6 anonymous case identity is masked in detail, desk, messages, notices, feedback and audit views',async t=>{
+ const {DB,api,user}=rig();t.after(()=>DB.raw.close());
+ const owner=await user(),desk=await user('supervisor','fire'),central=await user('super_admin'),near=await user();
+ DB.raw.prepare("UPDATE accounts SET name='Unique privacy fixture' WHERE id=?").run(owner.id);
+ const {id}=await ok(api('cases',caseData,owner),201),base='cases/'+id;
+ await ok(api(base+'/verify',{result:'valid'},desk));
+ await ok(api(base+'/messages',{body:'Message without identifying text.'},owner),201);
+ await ok(api(base+'/feedback',{target:'scam',rating:4,body:'Private feedback'},owner));
+ assert.equal((await ok(api(base,undefined,desk))).reporter,null);
+ assert.equal((await ok(api(base,undefined,desk))).item.owner,undefined);
+ assert.equal((await ok(api(base,undefined,owner))).item.owner,owner.id);
+ assert.equal((await ok(api('cases?scope=desk',undefined,desk))).items.find(c=>c.id===id).owner,undefined);
+ const [message]=await ok(api(base+'/messages',undefined,desk));
+ assert.equal(message.sender,null);assert.equal(message.name,'Anonymous reporter');
+ const views=await Promise.all([ok(api(base,undefined,near)),ok(api('notifications',undefined,desk)),ok(api('staff/feedback',undefined,desk)),ok(api('export',{currentPassword:pw},desk))]);
+ for(const view of views)assert.doesNotMatch(JSON.stringify(view),/Unique privacy fixture/);
+ assert.equal(views[2].find(f=>f.report===id).author,'Anonymous reporter');
+ const body=(await ok(api('staff/audit',undefined,central))).find(e=>e.action==='case_create'&&e.target===id);
+ assert.equal(body.actor,null);
+ assert.equal(DB.raw.prepare("SELECT actor FROM audit WHERE action='case_create' AND target=?").get(id).actor,owner.id);
+ await ok(api('preferences',{anonymous:false},owner));
+ const disclosed=await ok(api('cases',{...caseData,anonymous:undefined},owner),201);
+ const privateView=await ok(api('cases/'+disclosed.id,undefined,desk));
+ assert.equal(privateView.reporter.name,'Unique privacy fixture');assert.equal(privateView.reporter.email,undefined);
+ await ok(api('cases/'+disclosed.id+'/verify',{result:'valid'},desk));
+ assert.doesNotMatch(JSON.stringify(await ok(api('cases/'+disclosed.id,undefined,near))),/Unique privacy fixture/);
+ assert.equal(DB.raw.prepare('SELECT anonymous FROM incident_cases WHERE report_id=?').get(id).anonymous,1);
+});
+
+
 test('D9 public emergency directory returns its seeded dial number and restricts edits',async t=>{
  const {DB,api,user}=rig();t.after(()=>DB.raw.close());
  const resident=await user(),admin=await user('super_admin');
@@ -364,7 +474,7 @@ test('notification pages and mark-all stay inside the account; data export needs
  assert.equal(x.reports.length,1);assert.ok(!text.includes('Someone else private'));assert.ok(!text.includes(other.email));for(const key of ['password','document_enc','totp_enc'])assert.ok(!text.includes(key));
 });
 test('account erasure clears live location and protects the last super administrator',async()=>{
- const {api,user,count}=rig(),u=await user(),admin=await user('super_admin'),r=await ok(api('cases',caseData,u),201);
+ const {api,user,count}=rig(),u=await user('citizen',null,{location:'report'}),admin=await user('super_admin'),r=await ok(api('cases',caseData,u),201);
  await ok(api('sharing/'+r.id,{lat:23.7,lon:90.3},u));await ok(api('delete-account',{currentPassword:pw,confirm:'DELETE'},u));assert.equal(count('SELECT count(*) AS n FROM location_shares'),0);
  await ok(api('delete-account',{currentPassword:pw,confirm:'DELETE'},admin),409);await ok(api('me',undefined,admin));
 });

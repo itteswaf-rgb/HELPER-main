@@ -29,7 +29,7 @@ async function exportData(db,u){
  const mine=(sql)=>all(db,sql,u.id);const {permissions,...profile}=publicUser(u);
  return {exported:new Date().toISOString(),profile,
   contacts:await mine('SELECT name,phone,trusted FROM contacts WHERE owner=? ORDER BY name'),
-  reports:await mine('SELECT c.report_id AS id,r.title,r.category,r.area,r.landmark,r.details,r.lat,r.lon,c.stage,c.severity,c.visibility,c.anonymous,c.created,c.changed FROM incident_cases c JOIN reports r ON r.id=c.report_id WHERE c.owner=? ORDER BY c.created'),
+  reports:await mine('SELECT c.report_id AS id,r.title,r.category,r.area,r.landmark,r.details,CASE WHEN r.lat BETWEEN -90 AND 90 AND r.lon BETWEEN -180 AND 180 THEN r.lat END AS lat,CASE WHEN r.lat BETWEEN -90 AND 90 AND r.lon BETWEEN -180 AND 180 THEN r.lon END AS lon,c.stage,c.severity,c.visibility,c.anonymous,c.created,c.changed FROM incident_cases c JOIN reports r ON r.id=c.report_id WHERE c.owner=? ORDER BY c.created'),
   reportHistory:await mine('SELECT h.report,h.kind,h.body,h.created FROM case_history h JOIN incident_cases c ON c.report_id=h.report WHERE c.owner=? ORDER BY h.id'),
   messages:await all(db,'SELECT m.report,CASE WHEN m.sender=? THEN \'you\' ELSE \'other participant\' END AS sender,m.body,m.created FROM messages m JOIN incident_cases c ON c.report_id=m.report WHERE c.owner=? ORDER BY m.id',u.id,u.id),
   evidence:await mine('SELECT e.report,e.mime,e.size,e.created FROM evidence e JOIN incident_cases c ON c.report_id=e.report WHERE c.owner=? ORDER BY e.created'),
@@ -50,8 +50,16 @@ export async function accountAction(req,env,u,path,o,ctx){
   for(const k of ['anonymous','notifyContacts','sms','email','web','siren'])if(o[k]!=null){demand(typeof o[k]==='boolean',400,'Invalid preference.');p[k]=o[k];}
   if(o.categoryAlert){const v=o.categoryAlert;const cat=choice(v.category,['Fire','Crime','Medical Emergency','Accident','Natural Disaster','Other Critical Emergencies'],'category');p.categoryAlerts={...p.categoryAlerts,[cat]:{tone:choice(v.tone,['default','soft','siren'],'tone'),vibration:choice(v.vibration,['off','short','long'],'vibration')}};}
   if(o.pushToken!=null)p.pushToken=str(o,'pushToken',0,4096);
-  if(p.location!=='always')await run(db,'DELETE FROM alert_locations WHERE account=?',u.id);
-  await run(db,'UPDATE accounts SET preferences=? WHERE id=?',JSON.stringify(p),u.id);return reply({preferences:p});
+  const writes=[st(db,'UPDATE accounts SET preferences=? WHERE id=? AND preferences=?',JSON.stringify(p),u.id,u.preferences)];
+  if(p.location!=='always')writes.push(st(db,"DELETE FROM alert_locations WHERE account=? AND NOT EXISTS(SELECT 1 FROM accounts WHERE id=? AND json_extract(preferences,'$.location')='always')",u.id,u.id));
+  if(!['report','always'].includes(p.location)){
+   const disabled="NOT EXISTS(SELECT 1 FROM accounts WHERE id=? AND json_extract(preferences,'$.location') IN ('report','always'))";
+   writes.push(st(db,'DELETE FROM location_shares WHERE owner=? AND '+disabled,u.id,u.id),
+    st(db,'UPDATE assignments SET lat=NULL,lon=NULL,accuracy=NULL,seen=NULL WHERE responder=? AND '+disabled,u.id,u.id));
+  }
+  const [saved]=await db.batch(writes);
+  demand(saved.meta.changes,409,'Preferences changed. Reload settings and try again.');
+  return reply({preferences:p});
  }
  if(path==='contacts'){
   if(req.method==='GET')return reply(await all(db,'SELECT id,name,phone,trusted FROM contacts WHERE owner=? ORDER BY name',u.id));

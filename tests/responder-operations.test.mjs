@@ -23,6 +23,7 @@ async function fixture(t){
  t.after(()=>db.close());
  for(const [name,role,dept] of [['owner','citizen',null],['desk','supervisor','fire'],['otherdesk','supervisor','police'],['one','responder','fire'],['two','responder','fire'],['peer','responder','fire'],['other','responder','police']]){
   account(db,name,role,dept);
+  if(role==='responder')db.prepare("UPDATE accounts SET preferences=json_set(preferences,'$.location','report') WHERE id=?").run(name);
   cookies[name]=(await issueSession(env,{id:name},'fixture',false)).cookie.split(';')[0];
  }
  for(const team of ['A','B'])db.prepare("INSERT INTO teams VALUES(?,'fire',?,1)").run(team,'Team '+team);

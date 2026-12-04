@@ -1,4 +1,4 @@
-import {$,state,tr,api,show,esc,a,title,panel,field,select,area,form,bind,click,toast,navTo,stages,geo,empty,date} from './ui.mjs';
+import {$,state,tr,api,show,esc,a,title,panel,field,select,area,form,bind,click,toast,navTo,stages,geo,empty,date,deviceLocationAllowed} from './ui.mjs';
 import {paintCaseWork,confidenceText} from './responder-operations.mjs';
 import {caseRoutes,validMapPoint} from './case-routes.mjs';
 import {drawMap} from './citizen.mjs';
@@ -19,7 +19,7 @@ export async function detail(id){
    'Route estimate unavailable. A distinct, recent shared responder position and an incident pin are required.';
   mzone.innerHTML=(data.staff||failed?'<p role="status">'+esc(legend)+'</p>':'')+
    (pins?'<div class="map" id="detail-map" aria-label="Case map"></div><p id="case-tile-error" role="status" hidden>Base map tiles unavailable. Available pins and route estimates are still shown.</p>':'')+
-   responders.map(r=>'<p>'+esc(r.name)+' · '+(r.stale?'Location outdated · '+esc(date(r.seen)):validMapPoint(r)&&r.seen?'Shared position · '+esc(date(r.seen)):'Location unavailable')+'</p>').join('');
+   responders.map(r=>'<p>'+esc(r.name)+' · '+(r.stale?'Location outdated':validMapPoint(r)&&r.seen?'Shared position · '+esc(date(r.seen)):'Location unavailable')+'</p>').join('');
   if(pins)drawMap($('#detail-map'),[c],responders,{routes,onTileError:()=>{const note=mzone.querySelector('#case-tile-error');if(note)note.hidden=false;}});
  }
  function paint(){
@@ -37,12 +37,30 @@ export async function detail(id){
  }
  paint();const permits=state.user.permissions||[];let staffForms=data.recommended?.cases?panel('Dispatch reference','Review available '+esc(c.department)+' teams. '+data.recommended.cases+' resolved cases in this category used '+data.recommended.responders+' distinct responders across those cases.') : '';
  if(data.staff){staffForms+=form('status',select('Case status','stage',stages,c.stage),'Update status');if(permits.includes('verify_case'))staffForms+=form('decision',select('Review outcome','result',['valid','needs review','false']),'Save review decision');}
- ops.innerHTML=(data.canMessage?form('update',select('Update type','kind',['update','worsening','injuries','false alarm','help arrived','human review'])+area('Additional information','body',2),'Post update')+form('upload','<label>Private image or video (up to 8 MB)<input name="evidence" type="file" accept="image/jpeg,image/png,video/mp4,video/webm" required></label>','Attach evidence'):'')+staffForms+((data.responders||[]).some(x=>x.responder===state.user.id)?'<button id="locate">Share responder position</button>':'')+(data.owner?'<div class="row"><button id="share">Share location with trusted contacts</button><button id="stop-share">Stop sharing</button></div>':'')+form('feedback',select('Feedback about','target',data.owner?['responders','scam']:['reporter','scam'])+select('Rating','rating',['5','4','3','2','1'])+area('Feedback','body',3),'Submit feedback');
+ ops.innerHTML=(data.canMessage?form('update',select('Update type','kind',['update','worsening','injuries','false alarm','help arrived','human review'])+area('Additional information','body',2),'Post update')+form('upload','<label>Private image or video (up to 8 MB)<input name="evidence" type="file" accept="image/jpeg,image/png,video/mp4,video/webm" required></label>','Attach evidence'):'')+staffForms+((data.responders||[]).some(x=>x.responder===state.user.id)?'<button id="locate" '+(!deviceLocationAllowed()?'disabled':'')+'>'+tr('Share responder position','সাড়াদানকারীর অবস্থান শেয়ার করুন')+'</button> <button id="stop-position">'+tr('Clear responder position','সাড়াদানকারীর অবস্থান মুছুন')+'</button>':'')+(data.owner?'<div class="row"><button id="share" '+(!deviceLocationAllowed()?'disabled':'')+'>'+tr('Share location with trusted contacts','বিশ্বস্ত পরিচিতদের সাথে অবস্থান শেয়ার করুন')+'</button><button id="stop-share">'+tr('Stop sharing','শেয়ার বন্ধ করুন')+'</button></div>':'')+form('feedback',select('Feedback about','target',data.owner?['responders','scam']:['reporter','scam'])+select('Rating','rating',['5','4','3','2','1'])+area('Feedback','body',3),'Submit feedback');
  async function reload(){let v;try{v=await api(base);}catch(e){if([403,404].includes(e.status)&&facts.isConnected){stopWatch();state.refresh=null;show(title('Case unavailable')+a('home','Return to overview'));return;}if(facts.isConnected)paintMap(true);throw e;}if(!facts.isConnected)return;if(!v.responders?.some(r=>r.responder===state.user.id)||['Resolved','False / Needs Review'].includes(v.item.stage)){stopWatch();const button=ops.querySelector('#locate');if(button)button.hidden=true;}if(data.staff&&!v.staff){await detail(id);return;}data=v;paint();if(data.canMessage)await messages();}
  for(const [fid,action] of [['update','update'],['status','status'],['decision','verify'],['feedback','feedback']])bind(fid,async(o,f)=>{if(o.rating)o.rating=Number(o.rating);await api(base+'/'+action,o);f.reset();toast('Saved.');await reload();});
  bind('upload',async(o,f)=>{const file=f.elements.evidence.files[0];if(file.size>8388608)throw Error('Choose a file under 8 MB.');await api(base+'/evidence',{}, {headers:{'Content-Type':file.type},body:file});f.reset();toast('Evidence attached.');await reload();});
- click('locate',async()=>{if(watcher!=null){stopWatch();await api(base+'/position',{lat:null,lon:null});$('#locate').textContent='Share responder position';return;}const send=p=>api(base+'/position',{lat:p.coords.latitude,lon:p.coords.longitude,accuracy:p.coords.accuracy}).then(reload).catch(e=>{if([403,404,409].includes(e.status))stopWatch();toast(e.message);});const point=await geo();if(!facts.isConnected)return;await api(base+'/position',point);if(!facts.isConnected)return;watcher=navigator.geolocation.watchPosition(send,()=>toast('GPS unavailable.'),{maximumAge:15000,enableHighAccuracy:false});window.addEventListener('hashchange',stopWatch,{once:true});$('#locate').textContent='Stop sharing responder position';await reload();});
- click('share',async()=>{if(!confirm('Share your current position with your verified trusted contacts for 15 minutes?'))return;await api('sharing/'+id,await geo());toast('Location shared for 15 minutes.');});click('stop-share',async()=>{await api('sharing/'+id,{stop:true});toast('Location sharing stopped.');});
+ click('locate',async()=>{
+  const point=await geo();if(!facts.isConnected)return;
+  await api(base+'/position',point);if(!facts.isConnected)return;
+  if(state.user.preferences.location==='always'&&watcher==null){
+   watcher=navigator.geolocation.watchPosition(p=>{
+    if(document.hidden||!facts.isConnected||!deviceLocationAllowed())return;
+    api(base+'/position',{lat:p.coords.latitude,lon:p.coords.longitude,accuracy:p.coords.accuracy,foreground:true})
+     .then(reload).catch(e=>{if([401,403,404,409].includes(e.status))stopWatch();toast(e.message);});
+   },()=>{stopWatch();toast('GPS unavailable.');},{maximumAge:0,enableHighAccuracy:false});
+   window.addEventListener('hashchange',stopWatch,{once:true});
+  }
+  toast(tr('Position shared for this case.','এই ঘটনার জন্য অবস্থান শেয়ার করা হয়েছে।'));await reload();
+ });
+ click('stop-position',async()=>{stopWatch();await api(base+'/position',{lat:null,lon:null});await reload();});
+ click('share',async()=>{
+  if(!confirm(tr('Share your current position with your verified trusted contacts for 15 minutes?','যাচাইকৃত বিশ্বস্ত পরিচিতদের সাথে ১৫ মিনিটের জন্য বর্তমান অবস্থান শেয়ার করবেন?')))return;
+  const point=await geo();if(!facts.isConnected)return;
+  await api('sharing/'+id,point);toast(tr('Location shared for 15 minutes.','১৫ মিনিটের জন্য অবস্থান শেয়ার করা হয়েছে।'));
+ });
+ click('stop-share',async()=>{await api('sharing/'+id,{stop:true});toast(tr('Location sharing stopped.','অবস্থান শেয়ার বন্ধ হয়েছে।'));});
  async function messages(){const msgs=await api(base+'/messages');const el=$('#message-list');if(!el||!chat.isConnected)return;const sig=msgs.map(x=>x.id).join(',');if(el.dataset.ids===sig)return;el.dataset.ids=sig;el.innerHTML=msgs.length?msgs.slice().reverse().map(m=>'<article class="msg"><strong>'+esc(m.name)+'</strong> · '+esc(m.role)+'<p>'+esc(m.body)+'</p><small>'+esc(date(m.created))+'</small></article>').join(''):empty('No messages yet.');}
  if(data.canMessage){chat.innerHTML=panel('Case conversation','<div id="message-list" aria-live="polite"></div>'+form('message',area('Message the case participants','body',1),'Send message'));bind('message',async(o,f)=>{await api(base+'/messages',o);f.reset();await messages();});await messages();}state.refresh=reload;
 }

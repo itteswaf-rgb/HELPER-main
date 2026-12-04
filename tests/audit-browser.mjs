@@ -10,10 +10,72 @@ import {openDatabase,root} from '../tools/local-db.mjs';
 import {issueSession} from '../platform/core.mjs';
 import {day,seedGeography} from './geography-fixture.mjs';
 
+const url='http://127.0.0.1:18996',tokens={},errors=[];
+let server,context,db;
+before(async()=>{
+ const data=fs.mkdtempSync(path.join(os.tmpdir(),'helper-audit-ui-'));
+ server=spawn(process.execPath,['--experimental-sqlite','tools/dev.mjs'],{cwd:root,
+  env:{...process.env,PORT:'18996',HELPER_DEV_DATA:data},stdio:['ignore','pipe','inherit']});
+ await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Fixture server stopped');})]);
+ const DB=openDatabase(path.join(data,'helper.sqlite'));db=DB.raw;
+ const env={DB,APP_SECRET:fs.readFileSync(path.join(data,'app.key'),'utf8')};
+ for(const [id,role,dept] of [['resident','citizen',null],['fire-desk','supervisor','fire'],['police-desk','supervisor','police'],['route-one','responder','fire'],['route-two','responder','fire']]){
+  db.prepare("INSERT INTO accounts(id,name,email,phone,password,status,role,department,document_type,created) VALUES(?,?,?,?,?,'active',?,?,'fixture',?)")
+   .run(id,id,id+'@example.test',id,'fixture',role,dept,Date.now());
+  if(role==='responder')db.prepare("UPDATE accounts SET preferences=json_set(preferences,'$.location','report') WHERE id=?").run(id);
+  tokens[id]=(await issueSession(env,{id},'audit-browser',false)).cookie.split(';')[0].slice('helper_session='.length);
+ }
+ const at=Date.now();seedGeography(db,'resident',at);
+ // Browser time advances as pages load. Exact 28-day and seven-day cutoffs are asserted with a fixed clock in Node.
+ db.prepare('UPDATE incident_cases SET created=created+? WHERE created=?').run(day,at-28*day);
+ context=await chromium.launchPersistentContext('',{executablePath:process.env.HELPER_BROWSER||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',viewport:{width:390,height:900}});
+ context.setDefaultTimeout(6500);
+ await context.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());
+ context.on('page',page=>page.on('pageerror',err=>errors.push(err.message)));
+});
+after(async()=>{try{await context?.close();}finally{db?.close();server?.kill();}assert.deepEqual(errors,[]);});
+async function visit(page,who,route){
+ await page.goto('about:blank');await context.clearCookies();
+ if(who)await context.addCookies([{url,name:'helper_session',value:tokens[who]}]);
+ await page.goto(url+route);
+}
+
+test('Privacy controls preserve manual pins and mask anonymous reporters in case views',async t=>{
+ const page=await context.newPage();t.after(()=>page.close());
+ await page.addInitScript(()=>{
+  window.gpsRequests=0;
+  navigator.geolocation.getCurrentPosition=()=>{window.gpsRequests++;};
+ });
+ db.prepare("UPDATE accounts SET preferences=? WHERE id='resident'").run(JSON.stringify({location:'off',anonymous:true}));
+ await visit(page,'resident','/workspace.html#report');
+ const gps=page.locator('#gps');await gps.waitFor();assert.equal(await gps.isDisabled(),true);
+ await page.locator('#pick-map').click();await page.locator('#pick-centre').click();
+ assert.equal(await page.evaluate(()=>window.gpsRequests),0);
+ await page.locator('#report [name=category]').selectOption('Fire');
+ for(const [name,value] of [['title','Manual privacy fixture'],['details','Smoke was reported at the fixture'],['area','Mirpur']])
+  await page.locator('#report [name='+name+']').fill(value);
+ const [response]=await Promise.all([
+  page.waitForResponse(r=>r.url().endsWith('/api/v2/cases')&&r.request().method()==='POST'),
+  page.getByRole('button',{name:'Submit incident report'}).click()
+ ]);
+ assert.equal(response.status(),201);assert.equal(response.request().postDataJSON().locationSource,'manual');
+ const {id}=await response.json();
+ await page.getByRole('link',{name:'Open case'}).click();
+ await page.locator('#share').waitFor();assert.equal(await page.locator('#share').isDisabled(),true);
+ assert.equal(await page.locator('#stop-share').isEnabled(),true);
+ await page.locator('#message textarea').fill('Anonymous fixture follow-up');
+ await page.locator('#message button').click();await page.getByText('Anonymous fixture follow-up').waitFor();
+ await visit(page,'fire-desk','/workspace.html#case/'+id);
+ await page.locator('#message-list').getByText('Anonymous fixture follow-up').waitFor();
+ await page.locator('#message-list').getByText('Anonymous reporter',{exact:true}).waitFor();
+ assert.equal(await page.getByText(/Private reporter contact/).count(),0);
+ assert.equal(await page.locator('#detail-map .leaflet-marker-icon').count(),1);
+});
+
 test('Notification settings and foreground batches preserve urgent alerts and pace ordinary alerts',async t=>{
  const page=await context.newPage();t.after(()=>page.close());
  db.exec("INSERT OR REPLACE INTO platform_config VALUES('alert_interval_seconds','60'),('alert_cooldown_seconds','20')");
- db.prepare("UPDATE accounts SET preferences=? WHERE id='resident'").run(JSON.stringify({lang:'bn',theme:'system',mode:'all',area:'Mirpur'}));
+ db.prepare("UPDATE accounts SET preferences=? WHERE id='resident'").run(JSON.stringify({lang:'bn',theme:'system',mode:'all',area:'Mirpur',location:'off'}));
  const at=Date.now();
  await page.clock.setFixedTime(at);
  const baseline=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v2/notifications'&&!new URL(r.url()).search);
@@ -48,34 +110,6 @@ test('Notification settings and foreground batches preserve urgent alerts and pa
  await tick();await page.locator('#toast').getByText('Muted evacuation fixture').waitFor();
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
 });
-const url='http://127.0.0.1:18996',tokens={},errors=[];
-let server,context,db;
-before(async()=>{
- const data=fs.mkdtempSync(path.join(os.tmpdir(),'helper-audit-ui-'));
- server=spawn(process.execPath,['--experimental-sqlite','tools/dev.mjs'],{cwd:root,
-  env:{...process.env,PORT:'18996',HELPER_DEV_DATA:data},stdio:['ignore','pipe','inherit']});
- await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Fixture server stopped');})]);
- const DB=openDatabase(path.join(data,'helper.sqlite'));db=DB.raw;
- const env={DB,APP_SECRET:fs.readFileSync(path.join(data,'app.key'),'utf8')};
- for(const [id,role,dept] of [['resident','citizen',null],['fire-desk','supervisor','fire'],['police-desk','supervisor','police'],['route-one','responder','fire'],['route-two','responder','fire']]){
-  db.prepare("INSERT INTO accounts(id,name,email,phone,password,status,role,department,document_type,created) VALUES(?,?,?,?,?,'active',?,?,'fixture',?)")
-   .run(id,id,id+'@example.test',id,'fixture',role,dept,Date.now());
-  tokens[id]=(await issueSession(env,{id},'audit-browser',false)).cookie.split(';')[0].slice('helper_session='.length);
- }
- const at=Date.now();seedGeography(db,'resident',at);
- // Browser time advances as pages load. Exact 28-day and seven-day cutoffs are asserted with a fixed clock in Node.
- db.prepare('UPDATE incident_cases SET created=created+? WHERE created=?').run(day,at-28*day);
- context=await chromium.launchPersistentContext('',{executablePath:process.env.HELPER_BROWSER||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',viewport:{width:390,height:900}});
- context.setDefaultTimeout(6500);
- await context.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());
- context.on('page',page=>page.on('pageerror',err=>errors.push(err.message)));
-});
-after(async()=>{try{await context?.close();}finally{db?.close();server?.kill();}assert.deepEqual(errors,[]);});
-async function visit(page,who,route){
- await page.goto('about:blank');await context.clearCookies();
- if(who)await context.addCookies([{url,name:'helper_session',value:tokens[who]}]);
- await page.goto(url+route);
-}
 
 test('D9 Edge hands public and signed-in 999 activations to a recording protocol handler',async t=>{
  const page=await context.newPage();t.after(()=>page.close());
@@ -195,6 +229,9 @@ test('G10 case map shows only authorized current route estimates and recovers fr
  });
  for(const [width,who] of [[390,'fire-desk'],[1440,'route-one']]){
   await page.setViewportSize({width,height:900});await visit(page,who,route);
+  const payload=await (await page.request.get(endpoint)).json();
+  assert.equal(payload.staff,true,JSON.stringify(payload));
+  assert.equal(payload.responders.filter(r=>r.lat!=null).length,2,JSON.stringify(payload.responders));
   await paths.first().waitFor();
   assert.deepEqual(await readPaths(),[[[23.71,90.31],[23.8,90.4]],[[23.73,90.33],[23.8,90.4]]]);
   await page.getByText(/Dashed lines show straight-line/).waitFor();
