@@ -13,10 +13,14 @@ test('Cloudflare bundle serves the intended assets and uses local D1 and private
  const fixture=fs.mkdtempSync(path.join(os.tmpdir(),'helper-cloudflare-smoke-'));
  const bundle=path.resolve(process.env.HELPER_CLOUDFLARE_BUNDLE||path.join(root,'.wrangler','hosted-check-bundle','hosted.js'));
  const origin='https://helper.example.test',secret='disposable workerd smoke secret only';
+ const assets=path.join(fixture,'public');
+ fs.cpSync(path.join(root,'public'),assets,{recursive:true});
+ const privateFixtures=['.env','app.key','helper.sqlite','development-mailbox.jsonl','bootstrap-admin.sql'];
+ for(const name of privateFixtures)fs.writeFileSync(path.join(assets,name),'disposable private canary');
  const config=JSON.parse(fs.readFileSync(path.join(root,'wrangler.example.jsonc'),'utf8'));
  const mf=new Miniflare({workers:[{config:{name:'helper-cloudflare-smoke',compatibilityDate:config.compatibility_date,
   manifest:{mainModule:'hosted.js',modules:{'hosted.js':{type:'esm',contents:fs.readFileSync(bundle,'utf8')}}},
-  assets:{directory:path.join(root,'public'),hasUserWorker:true,htmlHandling:config.assets.html_handling,runWorkerFirst:config.assets.run_worker_first},
+  assets:{directory:assets,hasUserWorker:true,htmlHandling:config.assets.html_handling,runWorkerFirst:config.assets.run_worker_first},
   env:{ASSETS:{type:'assets'},DB:{type:'d1',id:'fixture-db'},EVIDENCE:{type:'r2',name:'fixture-evidence'},
    APP_ORIGIN:{type:'text',value:origin},APP_SECRET:{type:'text',value:secret}}
  }}],resourcePersistencePath:fixture,cf:false,enableDevRegistry:false,telemetry:{enabled:false}});
@@ -41,7 +45,7 @@ test('Cloudflare bundle serves the intended assets and uses local D1 and private
  assert.equal((await request('/workspace.html')).headers.get('X-Frame-Options'),'DENY');
  const css=await request('/workspace.css');
  assert.equal(css.status,200);assert.equal(css.headers.get('X-Content-Type-Options'),'nosniff');
- for(const hidden of ['/tools/dev.mjs','/tests/hosted.test.mjs','/worker.mjs','/schema.sql','/.dev.vars','/__scheduled'])
+ for(const hidden of ['/tools/dev.mjs','/tests/hosted.test.mjs','/worker.mjs','/schema.sql','/.dev.vars','/__scheduled',...privateFixtures.map(name=>'/'+name)])
   assert.equal((await request(hidden)).status,404,hidden);
  assert.deepEqual(await (await request('/api/v2/health')).json(),{status:'ok'});
  assert.equal((await request('/api/v2/me',{headers:{Cookie:owner}})).status,200);

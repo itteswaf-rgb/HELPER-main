@@ -1,5 +1,9 @@
 # HELPER SRS verification · 2 December 2026
 
+## Registration challenge update · 5 December 2026
+
+The registration page and API no longer use CAPTCHA. The existing rate limits, email codes, duplicate checks and authority identity review remain. Local registration uses the development mailbox. Hosted staging uses Brevo Free for email OTP; one controlled citizen signup was received and verified on 5 December 2026. Phone numbers entered at registration are not verified by this step, and SMS remains unconfigured. The baseline table below records the earlier assessment and is superseded on these points. [Test evidence](TEST_REPORT.md#brevo-free-staging-email-otp--5-december-2026) · [A6 classification](audit/RESQ_HELPER_GAP_AUDIT.md#req-a6)
+
 
 ## G10 geographic route visualization · 4 December 2026
 

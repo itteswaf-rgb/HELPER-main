@@ -12,8 +12,17 @@ function resendConfig(env){
  const address=from.match(/^[^<>]+ <([^<>]+)>$/)?.[1]??from;
  return mailbox.test(address)?{key,from}:null;
 }
+function brevoConfig(env){
+ const key=env.BREVO_API_KEY,from=env.BREVO_FROM_EMAIL;
+ if(typeof key!=='string'||!/^xkeysib-[a-zA-Z0-9._-]{20,}$/.test(key))return null;
+ if(typeof from!=='string'||from.length>254||!mailbox.test(from))return null;
+ return {key,from};
+}
 export function emailCapability(env){
- return env.DEV_DELIVERY?'development':resendConfig(env)?'configured':'unconfigured';
+ if(env.DEV_DELIVERY)return 'development';
+ if(env.EMAIL_PROVIDER==='brevo')return brevoConfig(env)?'configured':'unconfigured';
+ if(env.EMAIL_PROVIDER===undefined||env.EMAIL_PROVIDER==='resend')return resendConfig(env)?'configured':'unconfigured';
+ return 'unconfigured';
 }
 function retryAfter(value,time){
  if(!value)return 0;
@@ -21,10 +30,12 @@ function retryAfter(value,time){
  return Math.max(0,Date.parse(value)-time)||0;
 }
 async function sendEmail(env,row,to,text){
+ if(env.EMAIL_PROVIDER==='brevo')return sendBrevoEmail(env,row,to,text);
+ if(env.EMAIL_PROVIDER!==undefined&&env.EMAIL_PROVIDER!=='resend')return {state:'unconfigured'};
  const config=resendConfig(env);
  if(!config)return {state:'unconfigured'};
  const response=await fetch('https://api.resend.com/emails',{
-   method:'POST',redirect:'error',signal:AbortSignal.timeout(emailTimeoutMs),
+   method:'POST',redirect:'manual',signal:AbortSignal.timeout(emailTimeoutMs),
    headers:{Authorization:'Bearer '+config.key,'Content-Type':'application/json','Idempotency-Key':row.id},
    body:JSON.stringify({from:config.from,to:[to],subject:'HELPER notification',text})
  });
@@ -37,6 +48,31 @@ async function sendEmail(env,row,to,text){
    conflict?.name==='concurrent_idempotent_requests';
  if(!retry)return {state:'failed'};
  return {state:'retry',delay:retryAfter(response.headers.get('Retry-After'),now())};
+}
+async function sendBrevoEmail(env,row,to,text){
+ const config=brevoConfig(env);
+ if(!config)return {state:'unconfigured'};
+ let response;
+ try{
+  response=await fetch('https://api.brevo.com/v3/smtp/email',{
+   method:'POST',redirect:'manual',signal:AbortSignal.timeout(emailTimeoutMs),
+   headers:{'api-key':config.key,'Content-Type':'application/json','Accept':'application/json'},
+   body:JSON.stringify({sender:{email:config.from,name:'HELPER'},to:[{email:to}],subject:'HELPER notification',textContent:text,headers:{IdempotencyKey:row.id}})
+  });
+ }catch{return {state:'unconfirmed'};}
+ if(response.ok){
+  const result=await response.json().catch(()=>null);
+  const id=result?.messageId;
+  return {state:'accepted',providerId:typeof id==='string'&&id.length<=320&&/^[\x21-\x7e]+$/.test(id)?id:null};
+ }
+ if(response.status===429)return {state:'retry',delay:retryAfter(response.headers.get('Retry-After'),now())};
+ // An ambiguous response or an already-used idempotency key cannot prove delivery.
+ if(response.status===408||response.status>=500)return {state:'unconfirmed'};
+ if(response.status===400){
+  const error=await response.json().catch(()=>null);
+  if(error?.code==='duplicate_parameter')return {state:'unconfirmed'};
+ }
+ return {state:'failed'};
 }
 
 const smsNumber=/^\+[1-9]\d{7,14}$/;
@@ -141,14 +177,6 @@ export async function outward(env,users,text){
   for(const u of users){statements.push(...await channelWrites(env,u,text));
     if(statements.length>=90){await env.DB.batch(statements);statements=[];}}
   if(statements.length)await env.DB.batch(statements);
-}
-export async function captcha(env,req,token){
-  if(env.DEV_CAPTCHA) return demand(await env.DEV_CAPTCHA.verify(token),400,'CAPTCHA verification failed.');
-  demand(env.TURNSTILE_SECRET && env.TURNSTILE_SITE_KEY,503,'Registration needs a configured CAPTCHA provider.');
-  demand(typeof token==='string'&&token.length>0&&token.length<=2048,400,'CAPTCHA verification failed.');
-  const r=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),body:new URLSearchParams({secret:env.TURNSTILE_SECRET,response:token})});
-  demand(r.ok,503,'CAPTCHA provider unavailable.');const result=await r.json();
-  demand(result.success&&result.hostname===new URL(req.url).hostname,400,'CAPTCHA verification failed.');
 }
 export async function dispatchIncident(env,id){
   const c=await one(env.DB,'SELECT i.*,r.area,r.category FROM incident_cases i JOIN reports r ON r.id=i.report_id WHERE r.id=?',id);if(!c)return;

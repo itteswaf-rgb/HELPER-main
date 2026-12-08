@@ -6,7 +6,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import hosted from '../hosted.mjs';
 import {enqueue} from '../platform/delivery.mjs';
-import {issueSession,password} from '../platform/core.mjs';
+import {issueSession,password,open} from '../platform/core.mjs';
 import {openDatabase,root} from '../tools/local-db.mjs';
 
 const origin='https://helper.example.test';
@@ -30,9 +30,7 @@ test('hosted HTTP and cron fail closed for absent, unsafe and development config
  const {env,request,assetRequests}=fixture(t);
  for(const changes of [
   {APP_ORIGIN:undefined},{APP_ORIGIN:'http://helper.example.test'},{APP_ORIGIN:origin+'/'},
-  {APP_SECRET:'redacted-fixture'},{DB:null},{ASSETS:null},{DEV_CAPTCHA:{}},{DEV_DELIVERY:{}},
-  {TURNSTILE_SITE_KEY:'fixtureSiteKeyMissingPair'},{TURNSTILE_SITE_KEY:'1x00000000000000000000AA',TURNSTILE_SECRET:'1x0000000000000000000000000000000AA'},
-  {TURNSTILE_SITE_KEY:'fixtureCopiedSecret',TURNSTILE_SECRET:'fixtureOtherSecret',RESEND_API_KEY:'fixtureCopiedSecret'},
+  {APP_SECRET:'redacted-fixture'},{DB:null},{ASSETS:null},{DEV_DELIVERY:{}},
   {EVIDENCE:{}},{LIVE:{}},{REVIEW_KEY:'short-fixture'}
  ]){
   const runtime={...env,...changes};
@@ -66,9 +64,13 @@ test('hosted health hides diagnostics and session cookies require the secured ho
  assert.equal((await request('/api/v2/me',env,{cookie:plain.cookie.split(';')[0]})).status,401);
  assert.deepEqual(await (await request('/api/v2/health')).json(),{status:'ok'});
  const capabilities=await (await request('/api/v2/capabilities')).json();
- assert.equal(capabilities.captcha,null);assert.equal(capabilities.evidence,false);assert.equal(capabilities.live,false);
+ assert.equal(capabilities.evidence,false);assert.equal(capabilities.live,false);
  assert.equal(capabilities.alertInterval,30);
  assert.deepEqual([capabilities.mail,capabilities.sms],['unconfigured','unconfigured']);
+ const brevo=await (await request('/api/v2/capabilities',{
+  ...env,EMAIL_PROVIDER:'brevo',BREVO_API_KEY:'xkeysib-'+'A'.repeat(40),BREVO_FROM_EMAIL:'owner@example.test'
+ })).json();
+ assert.equal(brevo.mail,'configured');
  assert.equal((await request('/api/v2/me',env,{cookie:hostedCookie})).status,200);
  const diagnostic=await (await request('/api/v2/staff/system',env,{cookie:hostedCookie})).json();
  assert.equal(diagnostic.uptimeSeconds,null);assert.equal(diagnostic.memoryBytes,null);
@@ -113,6 +115,35 @@ test('hosted account workflows refuse unavailable verification channels before c
  assert.equal((await request('/api/v2/me',env,{cookie})).status,200);
  assert.equal(DB.raw.prepare('SELECT email FROM accounts WHERE id=?').get(id).email,'owned@example.invalid');
  assert.equal(DB.raw.prepare('SELECT count(*) AS n FROM delivery').get().n,0);
+});
+
+test('hosted registration queues only email OTP and never grants an unreviewed authority role',async t=>{
+ const {DB,env,request}=fixture(t);
+ const configured={...env,RESEND_API_KEY:'re_disposable_fixture',EMAIL_FROM:'HELPER <mail@example.test>'};
+ const body={name:'Fixture applicant',email:'applicant@example.test',phone:'+8801710000123',password:'Disposable fixture password',document_type:'NID',document:'FIXTURE-123'};
+ const citizen=await request('/api/v2/auth/register',configured,{body});
+ assert.equal(citizen.status,201,JSON.stringify(await citizen.clone().json()));
+ const {verification}=await citizen.json();assert.deepEqual(Object.keys(verification),['email']);
+ const deliveries=DB.raw.prepare("SELECT * FROM delivery WHERE channel='email'").all();assert.equal(deliveries.length,1);
+ assert.equal(DB.raw.prepare("SELECT count(*) AS n FROM delivery WHERE channel='sms'").get().n,0);
+ const code=(await open(configured,deliveries[0].body_enc)).match(/code is (\d{6})/)[1];
+ const verified=await request('/api/v2/auth/verify',configured,{body:{challenge:verification.email,code}});
+ assert.equal(verified.status,200);
+ assert.deepEqual({...DB.raw.prepare('SELECT status,email_ok,phone_ok,identity_ok FROM accounts WHERE email=?').get(body.email)},{status:'active',email_ok:1,phone_ok:0,identity_ok:0});
+ const authorityBody={...body,email:'authority@example.test',phone:'+8801710000456',kind:'authority',department:'fire',designation:'Officer',office:'Fixture office'};
+ const authority=await request('/api/v2/auth/register',configured,{body:authorityBody});assert.equal(authority.status,201);
+ const authorityId=(await authority.json()).verification.email;
+ const messages=await Promise.all(DB.raw.prepare('SELECT body_enc FROM delivery').all().map(row=>open(configured,row.body_enc)));
+ const authorityCode=messages.find(text=>text.includes(authorityId)).match(/code is (\d{6})/)[1];
+ assert.equal((await request('/api/v2/auth/verify',configured,{body:{challenge:authorityId,code:authorityCode}})).status,200);
+ assert.deepEqual({...DB.raw.prepare('SELECT status,email_ok,phone_ok,identity_ok FROM accounts WHERE email=?').get(authorityBody.email)},{status:'pending',email_ok:1,phone_ok:0,identity_ok:0});
+ const authorityAccount=DB.raw.prepare('SELECT id FROM accounts WHERE email=?').get(authorityBody.email);
+ DB.raw.prepare("INSERT INTO accounts(id,name,email,phone,password,role,status,document_type,identity_ok,email_ok,phone_ok,created) VALUES('fixture-admin','Admin','admin@example.test','+8801710000789','fixture','super_admin','active','fixture',1,1,1,?)").run(Date.now());
+ const adminSession=await issueSession({...configured,HOSTED_RUNTIME:true},{id:'fixture-admin'},'fixture',false);
+ const approved=await request('/api/v2/staff/person',configured,{cookie:adminSession.cookie.split(';')[0],body:{id:authorityAccount.id,action:'approve',note:'Fixture identity reviewed'}});
+ assert.equal(approved.status,200,JSON.stringify(await approved.clone().json()));
+ assert.equal(DB.raw.prepare('SELECT status FROM accounts WHERE id=?').get(authorityAccount.id).status,'active');
+ assert.equal(DB.raw.prepare("SELECT count(*) AS n FROM delivery WHERE channel='sms'").get().n,0);
 });
 
 test('offline hosted bootstrap keeps the application key and password out of SQL and can provision only the first operator',async t=>{

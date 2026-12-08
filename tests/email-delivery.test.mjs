@@ -58,7 +58,7 @@ test('F7 provider acknowledgement stores only its ID and never promotes acceptan
  await Promise.all([drain(env),drain(env)]);
  assert.equal(fetch.mock.callCount(),1);
  const [url,request]=fetch.mock.calls[0].arguments;
- assert.equal(url,'https://api.resend.com/emails');assert.equal(request.redirect,'error');assert.ok(request.signal instanceof AbortSignal);
+ assert.equal(url,'https://api.resend.com/emails');assert.equal(request.redirect,'manual');assert.ok(request.signal instanceof AbortSignal);
  assert.equal(request.headers.Authorization,'Bearer '+bindings.RESEND_API_KEY);
  assert.equal(request.headers['Idempotency-Key'],row().id);
  assert.deepEqual(JSON.parse(request.body),{from:bindings.EMAIL_FROM,to:[destination],subject:'HELPER notification',text:sensitive});

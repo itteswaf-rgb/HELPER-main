@@ -1,7 +1,8 @@
 HELPER on this PC
 
-Open Start HELPER.cmd from this folder. The launcher opens the workspace directly.
-Keep the terminal open while using the site.
+First run: install Node.js 22.13.0 or newer, then run npm.cmd ci in this folder.
+On Windows open Start HELPER.cmd; on macOS/Linux run npm start. Keep the
+terminal open while using the site.
 
 Workspace: http://127.0.0.1:8787/workspace.html
 Community board: http://127.0.0.1:8787/
@@ -9,8 +10,8 @@ Community board: http://127.0.0.1:8787/
 The workspace offers reporting, receipts, messages, map, and alerts after sign-in.
 Agency controls appear on authorized staff accounts.
 
-Development OTPs are stored in .helper-local/development-mailbox.jsonl.
-Use fictional data. See the Windows quick-start guide for creating a local
+Local email and SMS codes are stored in .helper-local/development-mailbox.jsonl; local mode sends no real messages.
+Use fictional data. See Account Setup.md for creating a local
 operator and approving a citizen account.
 
 Backups (stop HELPER before restoring)

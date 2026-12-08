@@ -2,11 +2,11 @@ import {demand} from './core.mjs';
 
 const csp=[
  "default-src 'self'",
- "script-src 'self' https://challenges.cloudflare.com",
+ "script-src 'self'",
  "style-src 'self'",
  "img-src 'self' data: https://tile.openstreetmap.org",
- "frame-src https://challenges.cloudflare.com",
- "connect-src 'self' https://challenges.cloudflare.com",
+ "frame-src 'none'",
+ "connect-src 'self'",
  "object-src 'none'",
  "base-uri 'none'",
  "frame-ancestors 'none'",

@@ -15,7 +15,7 @@ function localSecret(name,required=false){
 }
 const existingKeyData=db.prepare(`SELECT EXISTS(SELECT 1 FROM accounts WHERE password<>'' OR document_enc IS NOT NULL OR totp_enc IS NOT NULL)
  OR EXISTS(SELECT 1 FROM delivery) OR EXISTS(SELECT 1 FROM case_requests) AS present`).first().present;
-const env={DB:db,APP_SECRET:localSecret('app.key',existingKeyData),REVIEW_KEY:localSecret('review.key'),DEV_CAPTCHA:{verify:s=>s==='local-development'},DEV_DELIVERY:{send(channel,to,text){fs.appendFileSync(path.join(folder,'development-mailbox.jsonl'),JSON.stringify({channel,to,text,time:new Date().toISOString()})+'\n',{mode:0o600});return 'development';}}};
+const env={DB:db,APP_SECRET:localSecret('app.key',existingKeyData),REVIEW_KEY:localSecret('review.key'),DEV_DELIVERY:{send(channel,to,text){fs.appendFileSync(path.join(folder,'development-mailbox.jsonl'),JSON.stringify({channel,to,text,time:new Date().toISOString()})+'\n',{mode:0o600});return 'development';}}};
 if(process.argv.includes('--admin')){
  const ident=process.env.HELPER_ADMIN_EMAIL,pw=process.env.HELPER_ADMIN_PASSWORD,phone=process.env.HELPER_ADMIN_PHONE;
  if(!ident||!pw||!phone)throw Error('Set HELPER_ADMIN_EMAIL, HELPER_ADMIN_PHONE and HELPER_ADMIN_PASSWORD first.');

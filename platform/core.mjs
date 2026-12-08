@@ -58,15 +58,17 @@ export const credentials=(user,t=now())=>[user.id,t,user.password,user.email,use
 const sessionName=env=>env.HOSTED_RUNTIME?'__Host-helper_session':'helper_session';
 const sessionAttributes='; Path=/; HttpOnly; SameSite=Strict; Secure';
 export const clearSession=env=>sessionName(env)+'='+sessionAttributes+'; Max-Age=0';
-export async function issueSession(env,user,device,remember,guardCredentials=false){
+export async function issueSession(env,user,device,remember,guardCredentials=false,passkey=null){
   const id=uid(), t=now(), expires=t+(remember?30:0.5)*86400000;
   const header=b64(enc.encode(JSON.stringify({alg:'HS256',typ:'JWT'})));
   const data=header+'.'+b64(enc.encode(JSON.stringify({sub:user.id,jti:id,exp:Math.floor(expires/1000),iss:'helper'})));
   const token=data+'.'+await mac(env,data);
   const values=[id,user.id,device.slice(0,160),t,expires];
   const sql='INSERT INTO sessions(id,account,device,created,expires)';
-  if(guardCredentials){
-    const created=await run(env.DB,sql+' SELECT ?,?,?,?,? FROM accounts WHERE '+credentialFilter,...values,...credentials(user,t));
+  if(guardCredentials||passkey!==null){
+    const keyFilter=passkey===null?'':' AND EXISTS(SELECT 1 FROM public_keys WHERE account=accounts.id AND id=?)';
+    const created=await run(env.DB,sql+' SELECT ?,?,?,?,? FROM accounts WHERE '+credentialFilter+keyFilter,
+      ...values,...credentials(user,t),...(passkey===null?[]:[passkey]));
     demand(created.meta.changes,401,'Account security settings changed. Sign in again.');
   }else await run(env.DB,sql+' VALUES(?,?,?,?,?)',...values);
   return {cookie:sessionName(env)+'='+token+sessionAttributes+(remember?'; Max-Age=2592000':''),id};

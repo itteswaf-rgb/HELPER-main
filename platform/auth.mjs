@@ -1,5 +1,5 @@
 import {Problem,demand,str,choice,email,phone,uid,now,one,st,run,seal,open,mac,password,validatePassword,issueSession,reply,throttle,throttleBucket,audit,publicUser,actor,credentialFilter,credentials,clearSession} from './core.mjs';
-import {enqueue,wake,captcha,notice,requireDelivery} from './delivery.mjs';
+import {enqueue,wake,notice,requireDelivery} from './delivery.mjs';
 const departments=['police','fire','medical','ambulance','army','disaster','other'];
 function randomCode(){const a=new Uint32Array(1);do{crypto.getRandomValues(a);}while(a[0]>=4294000000);return String(a[0]%1000000).padStart(6,'0');}
 function codeField(o){const code=str(o,'code',6,6);demand(/^\d{6}$/.test(code),400,'Enter a six-digit code.');return code;}
@@ -32,7 +32,7 @@ async function consume(env,id,code,purposes){
   demand(r.meta.changes&&hash===item.digest,400,'Code expired or invalid.');return item;
 }
 export async function createAccount(env,o){
-  requireDelivery(env,'email','sms');
+  requireDelivery(env,'email');
   demand(o.kind===undefined||['citizen','authority'].includes(o.kind),400,'Choose a valid account type.');
   const isStaff=o.kind==='authority', id=uid();
   const dept=isStaff?choice(o.department,departments,'department'):null;
@@ -42,12 +42,12 @@ export async function createAccount(env,o){
   try{await run(env.DB,"INSERT INTO accounts(id,name,email,phone,password,role,department,designation,office,document_type,document_enc,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",id,u.name,u.email,u.phone,pw,isStaff?'responder':'citizen',dept,isStaff?str(o,'designation',2,100):null,isStaff?str(o,'office',2,140):null,doc,docValue,now());}
   catch(e){if(String(e).includes('UNIQUE'))throw new Problem(409,'This email or phone number is already registered.');throw e;}return u;
 }
-export async function activate(env,id){await run(env.DB,"UPDATE accounts SET status='active' WHERE id=? AND status='pending' AND email_ok=1 AND phone_ok=1 AND identity_ok=1",id);}
-export async function loginSuccess(env,req,u,remember){
+export async function activate(env,id){await run(env.DB,"UPDATE accounts SET status='active' WHERE id=? AND status='pending' AND email_ok=1 AND (role='citizen' OR identity_ok=1)",id);}
+export async function loginSuccess(env,req,u,remember,passkey=null){
   demand(u.status==='active',403,'The account is awaiting verification or has been suspended.');
   const device=(req.headers.get('User-Agent')||'Unknown device').slice(0,160);
   const known=await one(env.DB,'SELECT id FROM sessions WHERE account=? AND device=?',u.id,device);
-  const session=await issueSession(env,u,device,remember,true);
+  const session=await issueSession(env,u,device,remember,true,passkey);
   const changes=[st(env.DB,'UPDATE accounts SET last_login=?,failed=0,locked_until=0 WHERE id=?',now(),u.id),audit(env.DB,u,'login',u.id)];
   if(!known)changes.push(notice(env.DB,u.id,null,'security','New device sign-in: '+device),await enqueue(env,'email',u.email,'A new device signed in to HELPER. Review your sessions if this was unexpected.'));
   await env.DB.batch(changes);return reply({user:publicUser(u)},200,{'Set-Cookie':session.cookie});
@@ -62,8 +62,8 @@ export async function totpCode(secret,step=Math.floor(now()/30000)){
 export async function authRoute(path,req,env,o,ctx){
  const db=env.DB, origin=new URL(req.url).origin;
  if(path==='register'){
-  await throttle(db,req,'registration',12);requireDelivery(env,'email','sms');await captcha(env,req,o.captcha);const u=await createAccount(env,o);
-  const verification={};for(const [k,to] of [['email',u.email],['sms',u.phone]])verification[k]=await challenge(env,u,'verify:'+k,k,to,origin);
+  await throttle(db,req,'registration',12);requireDelivery(env,'email');const u=await createAccount(env,o);
+  const verification={email:await challenge(env,u,'verify:email','email',u.email,origin)};
   wake(env,ctx);return reply({status:'pending',verification},201);
  }
  if(path==='verify'){
@@ -100,7 +100,7 @@ export async function authRoute(path,req,env,o,ctx){
   const dummy='A'.repeat(22)+'.'+'A'.repeat(43);
   const valid=wellFormed&&await password(env,o.password,u?.password??dummy)&&!!u;
   if(!valid){if(u)await run(db,'UPDATE accounts SET failed=CASE WHEN locked_until>0 AND locked_until<=? THEN 1 ELSE failed+1 END,locked_until=CASE WHEN locked_until>0 AND locked_until<=? THEN 0 WHEN failed+1>=5 THEN ? ELSE locked_until END WHERE id=?',now(),now(),now()+900000,u.id);throw new Problem(401,'Invalid credentials.');}
-  demand(u.status==='active',403,'Account activation requires contact and identity verification.');
+  demand(u.status==='active',403,'Account activation requires email verification and, for authority accounts, identity approval.');
   await throttleBucket(db,'login-challenge|'+u.id,8);
   const purpose='login:'+(o.remember===true?'long':'short'), method=u.mfa;let id;
   if(method!=='totp')requireDelivery(env,method);

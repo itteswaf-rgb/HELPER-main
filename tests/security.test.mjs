@@ -21,7 +21,7 @@ const report={title:'Security fixture incident',details:'Smoke near the syntheti
 
 function fixture(t){
  const DB=openDatabase(),db=DB.raw,mail=[];
- const env={DB,APP_SECRET:'disposable security fixture only 2026',DEV_CAPTCHA:{verify:token=>token==='fixture'},
+ const env={DB,APP_SECRET:'disposable security fixture only 2026',
   DEV_DELIVERY:{send:(channel,to,text)=>{mail.push({channel,to,text});return 'development';}},
   ASSETS:{fetch:()=>new Response('<!doctype html><title>Fixture</title>',{headers:{'Content-Type':'text/html'}})}};
  t.after(()=>db.close());
@@ -50,7 +50,7 @@ const otp=message=>message.text.match(/code is (\d{6})/)[1];
 test('security headers cover assets, API errors, and cleartext local development',async t=>{
  const {api,request}=fixture(t);
  for(const r of [await request('/workspace.html'),await api('me'),await request('/api/unknown')]){
-  assert.match(r.headers.get('content-security-policy'),/script-src 'self' https:\/\/challenges.cloudflare.com/);
+  assert.match(r.headers.get('content-security-policy'),/script-src 'self'/);
   assert.match(r.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   assert.doesNotMatch(r.headers.get('content-security-policy'),/unsafe-inline|unsafe-eval/);
   assert.equal(r.headers.get('x-frame-options'),'DENY');
@@ -95,9 +95,9 @@ test('configured origin pins auth traffic and incomplete bindings fail without d
  assert.equal((await api('me',undefined,citizen)).status,503);
  await expect(api('auth/login',{identifier:citizen.email,password:pw}),503);
  assert.equal((await request('/api/reports')).status,200);
- env.APP_SECRET='disposable security fixture only 2026';delete env.DEV_CAPTCHA;
- const error=await expect(api('auth/register',{captcha:'fixture'}),503);
- assert.match(error.error,/configured CAPTCHA/);
+ env.APP_SECRET='disposable security fixture only 2026';delete env.DEV_DELIVERY;env.HOSTED_RUNTIME=true;
+ const error=await expect(api('auth/register',{}),503);
+ assert.match(error.error,/contact verification channel/);
 });
 
 test('changing MFA or password invalidates stale login and recovery codes',async t=>{
@@ -174,6 +174,30 @@ test('passkey challenges and personnel records are scoped to their authorized ac
  await expect(api('directory',{...source,source:'https://fixture-user:fixture-secret@example.test/station'},admin),400);
  await expect(api('directory',{...source,source:'https://example.test/station'},admin));
  await expect(api('staff/config',{role:'constructor',permission:'audit',enabled:true},admin),400);
+});
+
+test('a sign-in challenge issued before a staff role change cannot authorize the new role',async t=>{
+ const {db,env,user,api,mail}=fixture(t);
+ const admin=await user('super_admin'),target=await user('responder','fire');
+ const credentials={identifier:target.email,password:pw};
+ const old=await expect(api('auth/login',credentials));
+ const recovery=await expect(api('auth/forgot',{channel:'email',identifier:target.email}));
+ await drain(env);
+ const oldCode=otp(mail.find(entry=>entry.to===target.email&&entry.text.includes('login code')));
+ const recoveryCode=otp(mail.find(entry=>entry.to===target.email&&entry.text.includes('reset code')));
+ const enrollment=await expect(api('passkeys/enroll-start',{currentPassword:pw},target));
+ await expect(api('staff/person',{id:target.id,action:'role',role:'system_admin',note:'Fixture role approval'},admin));
+ await expect(api('me',undefined,target),401);
+ await expect(api('auth/login/verify',{challenge:old.challenge,code:oldCode}),401);
+ await expect(api('auth/reset',{challenge:recovery.challenge,code:recoveryCode,password:pw}),400);
+ assert.equal(db.prepare('SELECT id FROM web_challenges WHERE id=?').get(enrollment.id),undefined);
+ const fresh=await expect(api('auth/login',credentials));
+ await drain(env);
+ const newCode=otp(mail.filter(entry=>entry.to===target.email&&entry.text.includes('login code')).at(-1));
+ const response=await api('auth/login/verify',{challenge:fresh.challenge,code:newCode});
+ assert.equal(response.status,200);
+ const newSession={cookie:response.headers.get('Set-Cookie').split(';')[0]};
+ assert.equal((await expect(api('me',undefined,newSession))).role,'system_admin');
 });
 
 test('push routing token stays available to server delivery but is omitted from preferences, profile and export',async t=>{

@@ -8,7 +8,7 @@ body>header nav a:hover,body>header nav a[aria-current]{background:#ffffff20;col
 .region{background:#ffffff14;border-color:#ffffff40;color:white}.region i{background:#f06f62}
 .brand img{filter:drop-shadow(0 2px 1px #07271c55)}
 .hero{background:#0c3a2a;border-radius:24px;color:white;box-shadow:0 5px 0 #28543c,0 19px 30px -18px #1b4933aa}
-.hero .scene,.hero::before{inset:0;opacity:1;background:linear-gradient(90deg,#0d392b,#154833ed 39%,#37644738 70%,#75946822),url('/neighborhood.png') center 58%/cover no-repeat}
+.hero[data-beacon] .scene,.hero[data-beacon]::before{display:none}
 .hero h1,.hero p{color:white;text-shadow:0 2px 5px #133d2baa}
 .hero h1{letter-spacing:-.04em}.hero .eyebrow{color:#c9eccd;letter-spacing:.16em}
 .hero-copy,.hero>h1,.hero>p,.hero>.row{position:relative;z-index:1}
@@ -30,34 +30,63 @@ dialog[open],.qg-host dialog[open]{box-shadow:0 22px 72px #102e2160}
 }
 @media(min-width:761px){body:has(.call-panel) .qg-host{justify-content:flex-start}}
 
-/* The painted neighbourhood sits behind the animated street, with the controls in front. */
-.beacon{position:absolute;inset:0 0 0 46%;overflow:hidden;pointer-events:none;isolation:isolate;mask-image:linear-gradient(90deg,transparent,#000 10%)}
-.street-lane{position:absolute;bottom:-2px;left:0;right:0;height:16%;background:linear-gradient(178deg,transparent 0 12%,#c4bc90c7 13%,#aaa77ff5 60%,#899579);border-radius:100% 0 0 0}
-.cloud{position:absolute;background:#fffbdfbd;border-radius:80% 95% 52% 40%;width:94px;height:16px;filter:blur(1px);animation:sky-drift 40s linear infinite}
+/* The actors and painting share one coordinate space. Crop them together. */
+.beacon{position:absolute;inset:0;overflow:hidden;pointer-events:none;container-type:size}
+.beacon-world{
+  position:absolute;left:50%;top:72%;transform:translate(-50%,-72%);
+  width:max(100cqw,150cqh);aspect-ratio:3/2;
+  background:url('/neighborhood.png') center/100% 100% no-repeat;
+}
+/* A tapered chalk-white stripe follows the street into the distance. */
+.beacon-world::before{
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(to top,#fff9e8 0%,#f1ead2 22%,#e4dfc6 32%);
+  opacity:.86;
+  clip-path:polygon(29% 100%,41.2% 88%,50.4% 79.6%,55.6% 74.4%,58.3% 70.5%,59.1% 68.8%,
+                    58.9% 70.6%,56.4% 74.7%,51.6% 80%,42.8% 88.5%,31.6% 100%);
+}
+.beacon::after{
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,#0d392b,#154833ed 36%,#37644732 63%,#75946814);
+}
+.beacon .rickshaw,.beacon .walker{
+  filter:url(#street-ink) blur(.25px);
+  transform-origin:bottom center;
+}
+.cloud{position:absolute;background:#f5efd68c;border-radius:80% 95% 52% 40%;width:12%;height:1.7%;filter:blur(3px);animation:sky-drift 48s linear infinite}
 .cloud::before,.cloud::after{content:"";position:absolute;background:inherit;border-radius:100% 95% 0 0;bottom:5px;left:16%;width:46%;height:145%}
 .cloud::after{left:47%;width:37%;height:90%}
-.cloud-near{top:18%;animation-delay:-21s}.cloud-far{top:9%;opacity:.68;scale:.73;animation-duration:58s;animation-delay:-10s}
-.breeze{position:absolute;inset:30% 0 22%;overflow:hidden}
-.breeze i{position:absolute;left:0;top:16%;width:12px;height:6px;border-radius:90% 0 90% 0;background:#d8ce81;animation:leaf-drift 9s ease-in-out infinite}
-.breeze i:nth-child(2){top:55%;background:#709b55;animation-duration:12s;animation-delay:-7s}
-.breeze i:nth-child(3){top:26%;width:9px;animation-delay:-4s}
-.rickshaw,.walker{position:absolute;left:0;bottom:3%;width:clamp(95px,13vw,162px);filter:drop-shadow(0 2px 1px #28483244);animation:ride 27s linear infinite;animation-delay:-14s}
-.walker{bottom:9%;width:clamp(21px,2.5vw,33px);animation-duration:53s;animation-delay:-13s}
-.walker-near{bottom:5%;width:clamp(25px,3vw,40px);animation-duration:45s;animation-direction:reverse;animation-delay:-7s}
-.hero svg.rickshaw{width:clamp(95px,13vw,162px);height:auto}
+.cloud-near{top:44%;animation-delay:-21s}.cloud-far{top:34%;opacity:.68;scale:.73;animation-duration:66s;animation-delay:-36s}
+.breeze{position:absolute;inset:50% 18% 17% 34%;overflow:hidden}
+.breeze i{position:absolute;left:0;top:16%;width:1.5%;aspect-ratio:2;border-radius:90% 0 90% 0;background:#b2a667;animation:leaf-drift 9s ease-in-out infinite}
+.breeze i:nth-child(2){top:55%;background:#70834d;animation-duration:12s;animation-delay:-7s}
+.breeze i:nth-child(3){top:26%;width:1.1%;animation-delay:-4s}
+.rickshaw,.walker{position:absolute;top:78%;transform:translate(-50%,-100%);--from:19%;--to:51%;animation:street-crossing 27s linear infinite;animation-delay:-16s}
+.walker{width:2.8%;top:76%;--from:37%;--to:60%;animation-duration:41s;animation-delay:-25s}
+.walker-near{width:3.2%;top:80%;animation-duration:38s;animation-direction:reverse;animation-delay:-15s}
+.hero svg.rickshaw{width:10.5%;height:auto}
 .walker svg{display:block;width:100%;height:auto}.walker-near svg{transform:scaleX(-1)}
 .spokes{animation:spin-wheel 2.5s linear infinite}
 .stride,.pedal{transform-box:fill-box;transform-origin:50% 0;animation:leg-swing .66s ease-in-out infinite alternate}
 .stride.back,.stride.arm{animation-direction:alternate-reverse}.pedal{animation-duration:.46s}
 .step{animation:footfall .66s ease-in-out infinite alternate}
-.hero .beacon-control{position:absolute;inset:auto 7px 7px auto;z-index:2;display:grid;place-items:center;min-width:38px;min-height:38px;padding:0;border-radius:12px;border:1px solid #aac7ae99;background:#0d372bdc;color:white;font:700 16px/1 system-ui}
-.beacon-paused .beacon *{animation-play-state:paused}
-@keyframes ride{from{left:-32%}to{left:105%}}
-@keyframes sky-drift{from{left:-25%}to{left:108%}}
+@keyframes street-crossing{
+  from{left:var(--from);opacity:0}
+  10%,90%{opacity:.96}
+  to{left:var(--to);opacity:0}
+}
+@keyframes sky-drift{0%{left:66%;opacity:0}24%,78%{opacity:.65}100%{left:100%;opacity:0}}
 @keyframes leaf-drift{0%{left:-5%;transform:translateY(0) rotate(-22deg);opacity:0}12%,83%{opacity:.9}50%{transform:translateY(14px) rotate(120deg)}100%{left:100%;transform:translateY(-4px) rotate(240deg);opacity:0}}
 @keyframes spin-wheel{to{transform:rotate(360deg)}}
 @keyframes leg-swing{from{transform:rotate(-17deg)}to{transform:rotate(18deg)}}
 @keyframes footfall{to{transform:translateY(1.4px)}}
-@media(max-width:760px){.beacon{left:42%}}
-@media(max-width:550px){.hero[data-beacon]{padding-bottom:79px}.hero .hero-copy{width:100%}.beacon{left:0;mask-image:none}.rickshaw{width:92px}.walker{width:20px}.walker-near{width:25px}.cloud{width:58px;opacity:.4}.cloud-near,.cloud-far{top:auto;bottom:22%}.breeze{inset:65% 0 12%}}
-@media(forced-colors:active){.beacon,.hero .beacon-control{display:none}}
+@media(forced-colors:active){.beacon{display:none}}
+.hero .beacon .street-flag{position:absolute;left:63%;bottom:30.8%;width:3.9%;height:auto;filter:url(#street-ink)}
+@media(prefers-reduced-motion:reduce){.beacon .rickshaw{animation-duration:45s}.beacon .walker{animation-duration:65s}.beacon .cloud{animation-duration:65s}}
+.flag-cloth{transform-box:fill-box;transform-origin:left center;animation:flag-ripple 2.8s ease-in-out infinite alternate}@keyframes flag-ripple{from{transform:skewY(-4deg) scaleX(.94)}to{transform:skewY(5deg) scaleX(1)}}
+@media(max-width:550px){
+  .hero[data-beacon]{padding-bottom:126px}
+  .hero .hero-copy{width:100%}
+  .beacon-world{left:56%;transform:translate(-56%,-72%)}
+  .beacon::after{background:linear-gradient(155deg,#103729f5,#143e2cd9 44%,#567c461a 80%)}
+}

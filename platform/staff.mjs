@@ -5,6 +5,11 @@ import {classify,departmentTraining} from './intelligence.mjs';
 import {essentialAlert} from '../public/notification-policy.mjs';
 import {areaCentroid} from './extras.mjs';
 const privileged=['super_admin','system_admin','agency_admin','supervisor'];
+const revokeAccountAccess=(db,id)=>[
+ st(db,'UPDATE sessions SET revoked=1 WHERE account=?',id),
+ st(db,"DELETE FROM challenges WHERE account=? AND (purpose LIKE 'login:%' OR purpose IN ('reset','enroll-totp'))",id),
+ st(db,'DELETE FROM web_challenges WHERE account=?',id)
+];
 export async function staffRoute(env,req,u,path,o,ctx){
  const db=env.DB,t=now(),p=new URL(req.url).searchParams;
  if(path==='people'){
@@ -23,14 +28,14 @@ export async function staffRoute(env,req,u,path,o,ctx){
    demand(r.ok,502,'Government verification unavailable.');const result=await r.json();demand(typeof result.verified==='boolean',502,'Invalid verification response.');
    await db.batch([st(db,'INSERT INTO verification_records VALUES(?,?,?,?,?,?,?)',uid(),target.id,u.id,'government',result.verified?'match':'no match',note,t),audit(db,u,'government_check',target.id,result.verified?'match':'no match')]);return reply({matched:result.verified});
   }
-  if(action==='role'){await need(db,u,'grant');const role=choice(o.role,['citizen','responder','supervisor','agency_admin','system_admin'],'role');demand(role==='citizen'||(target.department&&target.identity_ok),403,'Verified agency personnel required.');await db.batch([st(db,'UPDATE accounts SET role=? WHERE id=?',role,target.id),st(db,'UPDATE sessions SET revoked=1 WHERE account=?',target.id),audit(db,u,'role_change',target.id,role)]);return reply({role});}
+  if(action==='role'){await need(db,u,'grant');const role=choice(o.role,['citizen','responder','supervisor','agency_admin','system_admin'],'role');demand(role==='citizen'||(target.department&&target.identity_ok),403,'Verified agency personnel required.');await db.batch([st(db,'UPDATE accounts SET role=? WHERE id=?',role,target.id),...revokeAccountAccess(db,target.id),audit(db,u,'role_change',target.id,role)]);return reply({role});}
   demand(action!=='approve'||target.status==='pending',409,'Approval requires a pending account.');
-  if(action==='reactivate')demand(target.identity_ok&&target.email_ok&&target.phone_ok,409,'Complete all verification first.');
+  if(action==='reactivate')demand(target.email_ok&&(target.role==='citizen'||target.identity_ok),409,'Complete all verification first.');
   const state={reject:'rejected',suspend:'suspended',ban:'banned',deactivate:'inactive',reactivate:'active'};
   const update=action==='approve'?st(db,'UPDATE accounts SET identity_ok=1 WHERE id=? AND status=\'pending\'',target.id):st(db,'UPDATE accounts SET status=? WHERE id=?',state[action],target.id);
-  await db.batch([update,st(db,'INSERT INTO verification_records VALUES(?,?,?,?,?,?,?)',uid(),target.id,u.id,'manual',action,note,t),st(db,'UPDATE sessions SET revoked=1 WHERE account=?',target.id),audit(db,u,action,target.id,action==='approve'?'identity approved':state[action]),await enqueue(env,'email',target.email,'HELPER account review: '+action+'.'),await enqueue(env,'sms',target.phone,'HELPER account review: '+action+'.')]);if(action==='approve')await activate(env,target.id);wake(env,ctx);return reply({status:(await one(db,'SELECT status FROM accounts WHERE id=?',target.id)).status});
+  await db.batch([update,st(db,'INSERT INTO verification_records VALUES(?,?,?,?,?,?,?)',uid(),target.id,u.id,'manual',action,note,t),...revokeAccountAccess(db,target.id),audit(db,u,action,target.id,action==='approve'?'identity approved':state[action]),await enqueue(env,'email',target.email,'HELPER account review: '+action+'.'),...(target.phone_ok?[await enqueue(env,'sms',target.phone,'HELPER account review: '+action+'.')]:[])]);if(action==='approve')await activate(env,target.id);wake(env,ctx);return reply({status:(await one(db,'SELECT status FROM accounts WHERE id=?',target.id)).status});
  }
- if(path==='bulk'){await need(db,u,'personnel');demand(Array.isArray(o.rows)&&o.rows.length<=50&&o.rows.length>0,400,'Import 1–50 rows at once.');const results=[];for(const [i,r] of o.rows.entries()){try{demand(central(u)||r.department===u.department,403,'Department mismatch.');const a=await createAccount(env,{...r,kind:'authority'});for(const [ch,to] of [['email',a.email],['sms',a.phone]])await challenge(env,a,'verify:'+ch,ch,to,new URL(req.url).origin);results.push({row:i+1,status:'pending'});}catch(e){results.push({row:i+1,error:e instanceof Problem?e.message:'Import failed'});}}await audit(db,u,'bulk_import',u.department||'central',String(results.length)).run();wake(env,ctx);return reply({results});}
+ if(path==='bulk'){await need(db,u,'personnel');demand(Array.isArray(o.rows)&&o.rows.length<=50&&o.rows.length>0,400,'Import 1–50 rows at once.');const results=[];for(const [i,r] of o.rows.entries()){try{demand(central(u)||r.department===u.department,403,'Department mismatch.');const a=await createAccount(env,{...r,kind:'authority'});await challenge(env,a,'verify:email','email',a.email,new URL(req.url).origin);results.push({row:i+1,status:'pending'});}catch(e){results.push({row:i+1,error:e instanceof Problem?e.message:'Import failed'});}}await audit(db,u,'bulk_import',u.department||'central',String(results.length)).run();wake(env,ctx);return reply({results});}
  if(path==='announce'){
   await need(db,u,'announce');const area=str(o,'area',2,80),body=str(o,'body',5,1200),kind=choice(o.kind,['Safety tip','Announcement','Curfew','Evacuation','Emergency warning'],'announcement');const id=uid();
   await throttleBucket(db,'announce|'+u.id,20);
@@ -58,7 +63,7 @@ export async function staffRoute(env,req,u,path,o,ctx){
   const jobs=await one(db,'SELECT count(*) AS n FROM case_delivery_jobs'),last=await one(db,"SELECT value FROM system_state WHERE name='last_maintenance'");
   const started=now();await one(db,'SELECT count(*) AS n FROM accounts');
   const runtime=env.HOSTED_RUNTIME?null:globalThis.process;
-  return reply({delivery,pendingCaseJobs:jobs.n,lastMaintenance:last?Number(last.value):null,queryMs:now()-started,uptimeSeconds:runtime?.uptime?Math.floor(runtime.uptime()):null,memoryBytes:runtime?.memoryUsage?.().rss??null,adapters:{delivery:env.DEV_DELIVERY?'development (nothing leaves this computer)':'provider configuration',captcha:env.DEV_CAPTCHA?'development':env.TURNSTILE_SECRET?'configured':'unconfigured',identity:env.IDENTITY_API_URL?'configured':'unconfigured',dispatch:'not connected to emergency services'}});
+  return reply({delivery,pendingCaseJobs:jobs.n,lastMaintenance:last?Number(last.value):null,queryMs:now()-started,uptimeSeconds:runtime?.uptime?Math.floor(runtime.uptime()):null,memoryBytes:runtime?.memoryUsage?.().rss??null,adapters:{delivery:env.DEV_DELIVERY?'development (nothing leaves this computer)':'provider configuration',identity:env.IDENTITY_API_URL?'configured':'unconfigured',dispatch:'not connected to emergency services'}});
  }
  if(path==='teams'){
   await need(db,u,'dispatch');

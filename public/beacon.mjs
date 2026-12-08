@@ -1,4 +1,4 @@
-// Decorative street scene. All artwork is local and hidden from assistive technology.
+// Positions in the street scene follow the original painting, including when it is cropped.
 function wheel(x) {
   return `<g transform="translate(${x} 65)"><circle r="17" fill="#f1dfb7" stroke="#223e34" stroke-width="4"/>
     <g class="spokes" stroke="#53685a" stroke-width="1.5"><path d="M-16 0h32M0-16v32M-11-11l22 22M11-11l-22 22"/></g>
@@ -6,7 +6,7 @@ function wheel(x) {
 }
 function pedestrian(shirt, trousers, wrap) {
   return `<svg viewBox="0 0 40 85" focusable="false">
-    <ellipse cx="21" cy="80" rx="16" ry="3" fill="#16382f44"/>
+    <ellipse cx="23" cy="80" rx="14" ry="2.4" fill="#243b2e70"/>
     <g fill="none" stroke-linecap="round" stroke-linejoin="round">
     <path class="stride back" d="M19 48l-3 15 5 14h5" stroke="${trousers}" stroke-width="6"/>
     <path class="stride" d="M21 48l3 16-7 13h5" stroke="${trousers}" stroke-width="6"/>
@@ -17,11 +17,20 @@ function pedestrian(shirt, trousers, wrap) {
 }
 const streetArt = `
  <span class="cloud cloud-far"></span><span class="cloud cloud-near"></span>
- <div class="street-lane"></div>
+ <svg class="street-flag" viewBox="192 22 58 104" focusable="false">
+ <defs><filter id="street-ink" color-interpolation-filters="sRGB">
+   <feColorMatrix type="matrix" values=".67 .15 .04 0 .02  .12 .72 .09 0 .02  .08 .18 .52 0 .02  0 0 0 1 0"/>
+ </filter></defs>
+ <path d="M198 122V30" stroke="#635a45" stroke-width="2.5"/>
+ <circle cx="198" cy="29" r="2" fill="#dfb35e"/>
+ <g class="flag-cloth"><path fill="#006a4e" d="M199 32q11 -5 22 0t22 -1v23q-11 6 -22 1t-22 0z">
+ <animate attributeName="d" dur="2.8s" repeatCount="indefinite" values="M199 32q11 -5 22 0t22 -1v23q-11 6 -22 1t-22 0z;M199 32q11 5 22 0t21 3v23q-10 -4 -21 -3t-22 0z;M199 32q11 -5 22 0t22 -1v23q-11 6 -22 1t-22 0z"/></path>
+ <ellipse cx="218" cy="43" rx="7" ry="7" fill="#f42a41"><animate attributeName="cy" values="42;45;42" dur="2.8s" repeatCount="indefinite"/></ellipse></g>
+ </svg>
  <div class="walker walker-far">${pedestrian('#f3be56','#553c35',true)}</div>
  <div class="walker walker-near">${pedestrian('#3f8792','#22483f',false)}</div>
  <svg class="rickshaw" viewBox="0 0 150 87" focusable="false">
- <ellipse cx="74" cy="82" rx="65" ry="4" fill="#183c344d"/>
+ <ellipse cx="79" cy="82" rx="64" ry="3.2" fill="#243b2e70"/>
  ${wheel(32)}${wheel(121)}
  <g stroke-linecap="round" stroke-linejoin="round">
  <path d="M32 63l37-7 22 10 19-27 11 26M66 56l16-19 9 29" stroke="#216752" stroke-width="4" fill="none"/>
@@ -38,35 +47,16 @@ const streetArt = `
  <circle cx="91" cy="11" r="6" fill="#ab6c47"/><path d="M85 11q-1-11 9-7l4 4-9-1z" fill="#23473c"/>
  </g></svg>
  <div class="breeze"><i></i><i></i><i></i></div>`;
-const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-let paused = reduceMotion.matches;
-function updateControl(button) {
-  button.setAttribute('aria-label', paused ? 'Play decorative animation' : 'Pause decorative animation');
-  button.title = button.getAttribute('aria-label');
-  button.textContent = paused ? '▶' : 'Ⅱ';
-}
-function setMotion(value) {
-  paused = value;
-  document.documentElement.classList.toggle('beacon-paused', paused);
-  document.querySelectorAll('.beacon-control').forEach(updateControl);
-}
 function decorate() {
   for (const hero of document.querySelectorAll('.hero:not([data-beacon])')) {
     hero.dataset.beacon = '';
     const sculpture = document.createElement('div');
     sculpture.className = 'beacon';
     sculpture.setAttribute('aria-hidden', 'true');
-    sculpture.innerHTML = streetArt;
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'beacon-control';
-    updateControl(button);
-    button.onclick = () => setMotion(!paused);
-    hero.append(sculpture, button);
+    sculpture.innerHTML = '<div class="beacon-world">' + streetArt + '</div>';
+    hero.append(sculpture);
   }
 }
-setMotion(paused);
 decorate();
-reduceMotion.addEventListener('change', event => setMotion(event.matches));
 const view = document.getElementById('view');
 if (view) new MutationObserver(decorate).observe(view, {childList:true});

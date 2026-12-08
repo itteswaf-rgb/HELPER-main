@@ -2,6 +2,9 @@
   "name": "helper-app-cloudflare",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "devDependencies": {
     "playwright-core": "^1.65.1",
     "wrangler": "4.171.0"
@@ -14,7 +17,10 @@
   },
   "scripts": {
     "dev": "node --experimental-sqlite tools/dev.mjs",
-    "test": "node --experimental-sqlite --test tests/platform.test.mjs tests/operations.test.mjs tests/guidance.test.mjs tests/responder-operations.test.mjs tests/case-routes.test.mjs tests/email-delivery.test.mjs tests/sms-delivery.test.mjs tests/moderation.test.mjs tests/security.test.mjs tests/hosted.test.mjs",
+    "check:runtime": "node tools/check-runtime.mjs",
+    "prestart": "npm run check:runtime",
+    "start": "node --experimental-sqlite tools/dev.mjs",
+    "test": "node --experimental-sqlite --test tests/platform.test.mjs tests/operations.test.mjs tests/guidance.test.mjs tests/responder-operations.test.mjs tests/case-routes.test.mjs tests/email-delivery.test.mjs tests/brevo-delivery.test.mjs tests/sms-delivery.test.mjs tests/moderation.test.mjs tests/security.test.mjs tests/hosted.test.mjs",
     "test:browser": "node --experimental-sqlite tests/browser.mjs && node --experimental-sqlite tests/browser-operations.mjs && node --experimental-sqlite tests/guidance-browser.mjs && node --experimental-sqlite tests/responder-browser.mjs && node --experimental-sqlite --test tests/audit-browser.mjs",
     "backup": "node --experimental-sqlite tools/backup.mjs",
     "admin:local": "node --experimental-sqlite tools/dev.mjs --admin",

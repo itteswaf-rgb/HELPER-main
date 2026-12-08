@@ -1,4 +1,15 @@
 import {spawn, execFile} from 'node:child_process';
+import fs from 'node:fs';
+
+const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
+if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 13)) {
+  console.error('HELPER local hosting requires Node.js 22.13.0 or newer. Current version: ' + process.version);
+  process.exit(1);
+}
+if (!fs.existsSync(new URL('../node_modules/@simplewebauthn/server/package.json', import.meta.url))) {
+  console.error('HELPER dependencies are not installed. From this folder, run: npm.cmd ci');
+  process.exit(1);
+}
 
 const origin = 'http://127.0.0.1:8787';
 const workspace = origin + '/workspace.html';

@@ -5,6 +5,9 @@ node_modules/
 .dev.vars.*
 .env
 .env.*
+*.key
+*.pem
+*.pfx
 backups/
 *.sqlite
 *.sqlite-wal
